@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lab 01 — Wire Blur &amp; ISI</title>
+  <link rel="stylesheet" href="lab-common.css" />
+</head>
+<body>
+  <div class="lab-root">
+    <!-- Controls row 1: presets + wire speed slider -->
+    <div class="lab-row-between lab-divider-b">
+      <div class="lab-row">
+        <button id="preset-lonely" type="button" class="lab-btn">Lonely 1</button>
+        <button id="preset-row" type="button" class="lab-btn">Row of 1s</button>
+        <button id="preset-flip" type="button" class="lab-btn">Fast flip-flop</button>
+      </div>
+      <label class="lab-label">
+        <span>Wire speed</span>
+        <input id="speed-slider" type="range" min="0.08" max="1.80" step="0.02" value="1.00" class="lab-slider" style="width:120px" />
+        <span id="speed-label" class="lab-mono" style="width:68px;text-align:right;color:var(--foreground);font-weight:600">Fast</span>
+      </label>
+    </div>
+
+    <!-- Controls row 2: clickable bit strip -->
+    <div class="lab-row">
+      <span class="lab-muted">Click any bit to flip:</span>
+      <div id="bit-strip" class="lab-row"></div>
+    </div>
+
+    <!-- Waveform canvas -->
+    <div id="canvas-wrap" class="lab-canvas-wrap" style="height:250px">
+      <canvas id="wave-canvas" class="lab-canvas"></canvas>
+    </div>
+
+    <!-- Legend and status bar -->
+    <div class="lab-row-between lab-divider-t">
+      <div class="lab-legend">
+        <span class="lab-legend-item"><span class="lab-line-dashed"></span> Sent by Chip A</span>
+        <span class="lab-legend-item"><span class="lab-line-solid"></span> Arrives at Chip B</span>
+        <span class="lab-legend-item">
+          <span class="lab-dot" style="background:var(--success)"></span>
+          <span class="lab-dot" style="background:var(--error)"></span>
+          Read right / misread
+        </span>
+      </div>
+      <div id="status-text" class="lab-status"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var initialTheme = new URLSearchParams(window.location.search).get('theme');
+      if (initialTheme === 'dark' || initialTheme === 'light') {
+        document.documentElement.dataset.theme = initialTheme;
+      }
+
+      var PRESETS = {
+        lonely: [0, 0, 0, 1, 0, 0, 0, 0],
+        row: [0, 0, 1, 1, 1, 0, 0, 0],
+        flip: [0, 1, 0, 1, 0, 1, 0, 1],
+      };
+
+      var bits = PRESETS.lonely.slice();
+      var tau = 1.00;
+
+      var slider = document.getElementById('speed-slider');
+      var speedLabel = document.getElementById('speed-label');
+      var bitStrip = document.getElementById('bit-strip');
+      var statusText = document.getElementById('status-text');
+      var canvasWrap = document.getElementById('canvas-wrap');
+      var canvas = document.getElementById('wave-canvas');
+      var ctx = canvas.getContext('2d');
+
+      var presetButtons = {
+        lonely: document.getElementById('preset-lonely'),
+        row: document.getElementById('preset-row'),
+        flip: document.getElementById('preset-flip'),
+      };
+
+      function getSpeedText(val) {
+        if (val <= 0.25) return 'Slow';
+        if (val <= 0.65) return 'Medium';
+        if (val <= 1.25) return 'Fast';
+        return 'Very fast';
+      }
+
+      function arraysEqual(a, b) {
+        return a.length === b.length && a.every(function (v, i) { return v === b[i]; });
+      }
+
+      function updatePresetHighlight() {
+        Object.keys(presetButtons).forEach(function (key) {
+          var btn = presetButtons[key];
+          btn.className = arraysEqual(bits, PRESETS[key]) ? 'lab-btn active' : 'lab-btn';
+        });
+      }
+
+      function renderBitStrip() {
+        bitStrip.innerHTML = '';
+        bits.forEach(function (b, idx) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = String(b);
+          btn.title = 'Toggle Bit ' + (idx + 1);
+          btn.className = b === 1 ? 'lab-bit on' : 'lab-bit';
+          btn.addEventListener('click', function () {
+            bits[idx] = bits[idx] === 1 ? 0 : 1;
+            renderBitStrip();
+            updatePresetHighlight();
+            draw();
+          });
+          bitStrip.appendChild(btn);
+        });
+      }
+
+      function getThemeColors() {
+        var styles = getComputedStyle(document.documentElement);
+        var isDark = document.documentElement.dataset.theme === 'dark';
+        function readVar(name, lightFallback, darkFallback) {
+          var v = styles.getPropertyValue(name).trim();
+          return v || (isDark ? darkFallback : lightFallback);
+        }
+        return {
+          fg: readVar('--foreground', '#18181b', '#f1f5f9'),
+          muted: readVar('--muted-foreground', '#64748b', '#94a3b8'),
+          border: readVar('--card-border', '#e2e8f0', '#1e293b'),
+          primary: readVar('--primary', '#2563eb', '#60a5fa'),
+          success: readVar('--success', '#0f766e', '#34d399'),
+          error: readVar('--error', '#dc2626', '#f87171'),
+        };
+      }
+
+      function simulateWire() {
+        var subSteps = 32;
+        var curve = [];
+        var samples = [];
+        var vStart = 0;
+
+        for (var k = 0; k < bits.length; k++) {
+          var u = bits[k];
+          for (var j = 0; j <= subSteps; j++) {
+            if (k > 0 && j === 0) continue;
+            var s = j / subSteps;
+            var v = u + (vStart - u) * Math.exp(-s / tau);
+            curve.push({ x: k + s, y: v });
+          }
+          var checkFrac = 0.96;
+          var vCheck = u + (vStart - u) * Math.exp(-checkFrac / tau);
+          var vEnd = u + (vStart - u) * Math.exp(-1.0 / tau);
+          var decoded = vEnd >= 0.5 ? 1 : 0;
+          samples.push({
+            bitIndex: k,
+            sent: u,
+            x: k + checkFrac,
+            y: vCheck,
+            vEnd: vEnd,
+            ok: decoded === u,
+          });
+          vStart = vEnd;
+        }
+        return { curve: curve, samples: samples };
+      }
+
+      function draw() {
+        var rect = canvas.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return;
+
+        var dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        var w = rect.width;
+        var h = rect.height;
+        var pad = { left: 44, right: 16, top: 24, bottom: 24 };
+        var plotW = w - pad.left - pad.right;
+        var plotH = h - pad.top - pad.bottom;
+
+        var colors = getThemeColors();
+        var xToPx = function (x) { return pad.left + (x / bits.length) * plotW; };
+        var yToPx = function (y) { return pad.top + (1 - y) * plotH; };
+
+        ctx.clearRect(0, 0, w, h);
+
+        ctx.font = '12px sans-serif';
+        ctx.textAlign = 'center';
+        for (var k = 0; k <= bits.length; k++) {
+          var px = xToPx(k);
+          ctx.beginPath();
+          ctx.strokeStyle = colors.border;
+          ctx.lineWidth = 1;
+          ctx.moveTo(px, pad.top);
+          ctx.lineTo(px, pad.top + plotH);
+          ctx.stroke();
+
+          if (k < bits.length) {
+            var cx = xToPx(k + 0.5);
+            ctx.fillStyle = colors.fg;
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(String(bits[k]), cx, pad.top - 6);
+
+            ctx.fillStyle = colors.muted;
+            ctx.textBaseline = 'top';
+            ctx.fillText('Bit ' + (k + 1), cx, pad.top + plotH + 6);
+          }
+        }
+
+        [0, 0.5, 1].forEach(function (yv) {
+          var py = yToPx(yv);
+          ctx.beginPath();
+          ctx.strokeStyle = yv === 0.5 ? colors.muted : colors.border;
+          ctx.lineWidth = 1;
+          if (yv === 0.5) ctx.setLineDash([4, 4]);
+          ctx.moveTo(pad.left, py);
+          ctx.lineTo(pad.left + plotW, py);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = colors.muted;
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(yv === 0.5 ? '0.5' : String(yv), pad.left - 8, py);
+        });
+
+        ctx.fillStyle = colors.muted;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('0 vs 1 line', pad.left + plotW - 4, yToPx(0.5) - 3);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.strokeStyle = colors.muted;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 4]);
+        var prevY = 0;
+        ctx.moveTo(xToPx(0), yToPx(bits[0]));
+        for (var i = 0; i < bits.length; i++) {
+          var yVal = bits[i];
+          if (i > 0 && yVal !== prevY) {
+            ctx.lineTo(xToPx(i), yToPx(prevY));
+            ctx.lineTo(xToPx(i), yToPx(yVal));
+          }
+          ctx.lineTo(xToPx(i + 1), yToPx(yVal));
+          prevY = yVal;
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        var sim = simulateWire();
+        ctx.beginPath();
+        ctx.strokeStyle = colors.primary;
+        ctx.lineWidth = 2.5;
+        sim.curve.forEach(function (pt, idx) {
+          var px = xToPx(pt.x);
+          var py = yToPx(pt.y);
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+
+        var errors = 0;
+        ctx.font = '12px monospace';
+        sim.samples.forEach(function (s) {
+          if (!s.ok) errors++;
+          var px = xToPx(s.x);
+          var py = yToPx(s.y);
+          var dotColor = s.ok ? colors.success : colors.error;
+
+          ctx.beginPath();
+          ctx.fillStyle = dotColor;
+          ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          var labelText = s.vEnd.toFixed(2);
+          var placeAbove = s.y < 0.72;
+          var labelY = placeAbove ? Math.max(pad.top + 8, py - 10) : Math.min(pad.top + plotH - 8, py + 12);
+          ctx.fillStyle = dotColor;
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(labelText, px - 4, labelY);
+        });
+
+        if (errors === 0) {
+          statusText.style.color = colors.success;
+          statusText.textContent = bits.length + '/' + bits.length + ' bits read right';
+        } else {
+          statusText.style.color = colors.error;
+          statusText.textContent = errors + (errors === 1 ? ' bit misread' : ' bits misread');
+        }
+      }
+
+      presetButtons.lonely.addEventListener('click', function () {
+        bits = PRESETS.lonely.slice();
+        renderBitStrip();
+        updatePresetHighlight();
+        draw();
+      });
+      presetButtons.row.addEventListener('click', function () {
+        bits = PRESETS.row.slice();
+        renderBitStrip();
+        updatePresetHighlight();
+        draw();
+      });
+      presetButtons.flip.addEventListener('click', function () {
+        bits = PRESETS.flip.slice();
+        renderBitStrip();
+        updatePresetHighlight();
+        draw();
+      });
+
+      slider.addEventListener('input', function () {
+        tau = parseFloat(slider.value);
+        speedLabel.textContent = getSpeedText(tau);
+        draw();
+      });
+
+      window.addEventListener('message', function (e) {
+        if (e.data && e.data.type === 'studyhub-theme') {
+          document.documentElement.dataset.theme = e.data.theme;
+          draw();
+        }
+      });
+
+      if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(draw).observe(canvasWrap);
+      }
+      window.addEventListener('resize', draw);
+
+      speedLabel.textContent = getSpeedText(tau);
+      renderBitStrip();
+      updatePresetHighlight();
+      draw();
+    })();
+  </script>
+  <script src="lab-frame.js"></script>
+</body>
+</html>

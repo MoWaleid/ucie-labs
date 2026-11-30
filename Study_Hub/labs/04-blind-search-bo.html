@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lab 04 — Blind Search &amp; Bayesian Optimisation</title>
+  <link rel="stylesheet" href="lab-common.css" />
+</head>
+<body>
+  <div class="lab-root">
+    <!-- Row 1: Strategy tabs, step controls, Peek under fog -->
+    <div class="lab-row-between lab-divider-b">
+      <div class="lab-row">
+        <button id="strat-sweep" type="button" class="lab-btn">1D Sweep</button>
+        <button id="strat-grid" type="button" class="lab-btn">Grid Search</button>
+        <button id="strat-bo" type="button" class="lab-btn active">Smart Search (BO)</button>
+      </div>
+      <div class="lab-row">
+        <button id="step-btn" type="button" class="lab-btn lab-btn-primary">+1 test</button>
+        <button id="run-btn" type="button" class="lab-btn">Run all</button>
+        <button id="reset-btn" type="button" class="lab-btn">Reset</button>
+        <label class="lab-label" style="cursor:pointer;user-select:none;margin-left:4px">
+          <input id="peek-toggle" type="checkbox" class="lab-slider" />
+          <span>Peek under fog</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Row 2: Two side-by-side canvases -->
+    <div class="lab-grid-2">
+      <div class="lab-col">
+        <div class="lab-caption">What Chip B sees (Phase vs Vref)</div>
+        <div id="left-wrap" class="lab-canvas-wrap" style="height:240px">
+          <canvas id="left-canvas" class="lab-canvas"></canvas>
+        </div>
+      </div>
+      <div class="lab-col">
+        <div id="right-title" class="lab-caption">BO's live mental map (guess + next pick)</div>
+        <div id="right-wrap" class="lab-canvas-wrap" style="height:240px">
+          <canvas id="right-canvas" class="lab-canvas"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Row 3: Live scoreboard & comparison strip -->
+    <div class="lab-row-between lab-divider-t">
+      <div id="status-main" class="lab-status"></div>
+      <div id="scoreboard" class="lab-muted lab-mono" style="font-size:12px"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var initialTheme = new URLSearchParams(window.location.search).get('theme');
+      if (initialTheme === 'dark' || initialTheme === 'light') {
+        document.documentElement.dataset.theme = initialTheme;
+      }
+
+      var GRID_N = 29;
+      var BO_LENGTHSCALE = 0.20;
+      var BO_KAPPA = 0.10;
+      var BO_NOISE = 1e-3;
+      var MAX_TESTS = { sweep: 20, grid: 16, bo: 15 };
+      var BO_SEEDS = [
+        { x: 0.18, y: 0.22 },
+        { x: 0.78, y: 0.35 },
+        { x: 0.42, y: 0.55 },
+        { x: 0.65, y: 0.82 },
+      ];
+
+      var strategy = 'bo';
+      var peekFog = false;
+      var points = [];
+      var bestHistory = { sweep: null, grid: null, bo: null };
+
+      var btnSweep = document.getElementById('strat-sweep');
+      var btnGrid = document.getElementById('strat-grid');
+      var btnBo = document.getElementById('strat-bo');
+      var stepBtn = document.getElementById('step-btn');
+      var runBtn = document.getElementById('run-btn');
+      var resetBtn = document.getElementById('reset-btn');
+      var peekToggle = document.getElementById('peek-toggle');
+      var rightTitle = document.getElementById('right-title');
+      var statusMain = document.getElementById('status-main');
+      var scoreboard = document.getElementById('scoreboard');
+      var leftWrap = document.getElementById('left-wrap');
+      var rightWrap = document.getElementById('right-wrap');
+      var leftCanvas = document.getElementById('left-canvas');
+      var rightCanvas = document.getElementById('right-canvas');
+      var leftCtx = leftCanvas.getContext('2d');
+      var rightCtx = rightCanvas.getContext('2d');
+
+      function hiddenScore(x, y) {
+        var theta = (42 * Math.PI) / 180;
+        var c = Math.cos(theta);
+        var s = Math.sin(theta);
+        var dx = x - 0.50;
+        var dy = y - 0.28;
+        var u = dx * c + dy * s;
+        var v = -dx * s + dy * c;
+        var d2 = Math.pow(u / 0.22, 2) + Math.pow(v / 0.075, 2);
+        var val = 100 * Math.exp(-0.5 * d2);
+        return val < 1 ? 0 : Math.round(val * 10) / 10;
+      }
+
+      function toPhase(x) { return 0.20 + x * 1.20; }
+      function toVref(y) { return 0.10 + y * 0.80; }
+
+      function kernel(p, q) {
+        var dx = p.x - q.x;
+        var dy = p.y - q.y;
+        return Math.exp(-(dx * dx + dy * dy) / (2 * BO_LENGTHSCALE * BO_LENGTHSCALE));
+      }
+
+      function cholesky(A) {
+        var n = A.length;
+        var L = [];
+        for (var i = 0; i < n; i++) {
+          L.push(new Array(n).fill(0));
+        }
+        for (var r = 0; r < n; r++) {
+          for (var j = 0; j <= r; j++) {
+            var sum = A[r][j];
+            for (var k = 0; k < j; k++) sum -= L[r][k] * L[j][k];
+            if (r === j) L[r][j] = Math.sqrt(Math.max(1e-12, sum));
+            else L[r][j] = sum / L[j][j];
+          }
+        }
+        return L;
+      }
+
+      function solveLower(L, b) {
+        var n = L.length;
+        var y = new Array(n);
+        for (var i = 0; i < n; i++) {
+          var sum = b[i];
+          for (var k = 0; k < i; k++) sum -= L[i][k] * y[k];
+          y[i] = sum / L[i][i];
+        }
+        return y;
+      }
+
+      function solveUpperFromLower(L, y) {
+        var n = L.length;
+        var x = new Array(n);
+        for (var i = n - 1; i >= 0; i--) {
+          var sum = y[i];
+          for (var k = i + 1; k < n; k++) sum -= L[k][i] * x[k];
+          x[i] = sum / L[i][i];
+        }
+        return x;
+      }
+
+      function fitGP(obs) {
+        var n = obs.length;
+        if (n === 0) return null;
+        var K = [];
+        for (var i = 0; i < n; i++) {
+          var row = [];
+          for (var j = 0; j < n; j++) {
+            row.push(kernel(obs[i], obs[j]) + (i === j ? BO_NOISE : 0));
+          }
+          K.push(row);
+        }
+        var L = cholesky(K);
+        var yNorm = obs.map(function (p) { return p.score / 100; });
+        var alpha = solveUpperFromLower(L, solveLower(L, yNorm));
+
+        var muGrid = [];
+        var bestNext = null;
+        var bestAcq = -Infinity;
+
+        for (var gy = 0; gy < GRID_N; gy++) {
+          var y = gy / (GRID_N - 1);
+          var muRow = [];
+          for (var gx = 0; gx < GRID_N; gx++) {
+            var x = gx / (GRID_N - 1);
+            var cand = { x: x, y: y };
+            var kVec = obs.map(function (p) { return kernel(p, cand); });
+            var mu = 0;
+            for (var m = 0; m < n; m++) mu += kVec[m] * alpha[m];
+            var v = solveLower(L, kVec);
+            var vNorm2 = 0;
+            for (var s = 0; s < n; s++) vNorm2 += v[s] * v[s];
+            var sigma = Math.sqrt(Math.max(0, 1 - vNorm2));
+            var acq = mu + BO_KAPPA * sigma;
+            muRow.push(Math.max(0, Math.min(1, mu)));
+
+            var tooClose = false;
+            for (var d = 0; d < n; d++) {
+              if (Math.hypot(x - obs[d].x, y - obs[d].y) < 0.03) {
+                tooClose = true;
+                break;
+              }
+            }
+            if (!tooClose && acq > bestAcq) {
+              bestAcq = acq;
+              bestNext = cand;
+            }
+          }
+          muGrid.push(muRow);
+        }
+
+        return { muGrid: muGrid, bestNext: bestNext };
+      }
+
+      function getSweepPlan(currentPts) {
+        var horiz = [];
+        for (var i = 0; i < 10; i++) {
+          horiz.push({ x: 0.08 + (i * 0.84) / 9, y: 0.50 });
+        }
+        var bestX = 0.50;
+        if (currentPts.length >= 10) {
+          var bestS = -1;
+          for (var j = 0; j < 10; j++) {
+            if (currentPts[j].score > bestS) {
+              bestS = currentPts[j].score;
+              bestX = currentPts[j].x;
+            }
+          }
+        }
+        var vert = [];
+        for (var k = 0; k < 10; k++) {
+          vert.push({ x: bestX, y: 0.08 + (k * 0.84) / 9 });
+        }
+        return { horiz: horiz, vert: vert, bestX: bestX };
+      }
+
+      function getGridPlan() {
+        var coords = [0.125, 0.375, 0.625, 0.875];
+        var plan = [];
+        for (var row = 0; row < 4; row++) {
+          for (var col = 0; col < 4; col++) {
+            plan.push({ x: coords[col], y: coords[row] });
+          }
+        }
+        return plan;
+      }
+
+      function nextPoint() {
+        var idx = points.length;
+        if (idx >= MAX_TESTS[strategy]) return null;
+        if (strategy === 'sweep') {
+          var plan = getSweepPlan(points);
+          return idx < 10 ? plan.horiz[idx] : plan.vert[idx - 10];
+        }
+        if (strategy === 'grid') {
+          return getGridPlan()[idx];
+        }
+        if (idx < BO_SEEDS.length) {
+          return BO_SEEDS[idx];
+        }
+        var gp = fitGP(points);
+        return gp ? gp.bestNext : { x: 0.5, y: 0.5 };
+      }
+
+      function recordBest() {
+        if (points.length === 0) return;
+        var best = points.reduce(function (acc, p) { return Math.max(acc, p.score); }, 0);
+        bestHistory[strategy] = { best: Math.round(best), tests: points.length };
+      }
+
+      function stepOnce() {
+        var np = nextPoint();
+        if (!np) return false;
+        points.push({ x: np.x, y: np.y, score: hiddenScore(np.x, np.y) });
+        recordBest();
+        return true;
+      }
+
+      function getThemeColors() {
+        var styles = getComputedStyle(document.documentElement);
+        var isDark = document.documentElement.dataset.theme === 'dark';
+        function readVar(name, lightFallback, darkFallback) {
+          var v = styles.getPropertyValue(name).trim();
+          return v || (isDark ? darkFallback : lightFallback);
+        }
+        return {
+          fg: readVar('--foreground', '#18181b', '#f1f5f9'),
+          muted: readVar('--muted-foreground', '#64748b', '#94a3b8'),
+          border: readVar('--card-border', '#e2e8f0', '#1e293b'),
+          card: readVar('--card', '#f8fafc', '#1e293b'),
+          primary: readVar('--primary', '#2563eb', '#60a5fa'),
+          success: readVar('--success', '#0f766e', '#34d399'),
+          warning: readVar('--warning', '#d97706', '#fbbf24'),
+          error: readVar('--error', '#dc2626', '#f87171'),
+        };
+      }
+
+      function scoreColor(score, colors) {
+        if (score >= 80) return colors.success;
+        if (score >= 30) return colors.warning;
+        return colors.error;
+      }
+
+      function setupCanvas(canvasEl, ctx) {
+        var rect = canvasEl.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return null;
+        var dpr = window.devicePixelRatio || 1;
+        canvasEl.width = Math.round(rect.width * dpr);
+        canvasEl.height = Math.round(rect.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return { w: rect.width, h: rect.height };
+      }
+
+      function drawPlotFrame(ctx, w, h, colors) {
+        var pad = { left: 36, right: 10, top: 8, bottom: 22 };
+        var plotW = w - pad.left - pad.right;
+        var plotH = h - pad.top - pad.bottom;
+        var xToPx = function (x) { return pad.left + x * plotW; };
+        var yToPx = function (y) { return pad.top + (1 - y) * plotH; };
+
+        ctx.clearRect(0, 0, w, h);
+
+        ctx.strokeStyle = colors.border;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(pad.left, pad.top, plotW, plotH);
+
+        ctx.font = '12px sans-serif';
+        ctx.fillStyle = colors.muted;
+        [0, 0.5, 1].forEach(function (t) {
+          var px = xToPx(t);
+          var py = yToPx(t);
+          ctx.beginPath();
+          ctx.strokeStyle = colors.border;
+          ctx.globalAlpha = 0.6;
+          ctx.moveTo(px, pad.top);
+          ctx.lineTo(px, pad.top + plotH);
+          ctx.moveTo(pad.left, py);
+          ctx.lineTo(pad.left + plotW, py);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+
+          ctx.textAlign = t === 0 ? 'left' : t === 1 ? 'right' : 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillText(toPhase(t).toFixed(1), px, pad.top + plotH + 4);
+
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(toVref(t).toFixed(1), pad.left - 5, py);
+        });
+
+        return { pad: pad, plotW: plotW, plotH: plotH, xToPx: xToPx, yToPx: yToPx };
+      }
+
+      function drawHeatmap(ctx, frame, gridValues, colorHex, maxAlpha) {
+        var cellW = frame.plotW / GRID_N;
+        var cellH = frame.plotH / GRID_N;
+        ctx.save();
+        ctx.fillStyle = colorHex;
+        for (var gy = 0; gy < GRID_N; gy++) {
+          for (var gx = 0; gx < GRID_N; gx++) {
+            var val = gridValues[gy][gx];
+            if (val <= 0.02) continue;
+            ctx.globalAlpha = val * maxAlpha;
+            var px = frame.pad.left + (gx / (GRID_N - 1)) * (frame.plotW - cellW);
+            var py = frame.pad.top + (1 - gy / (GRID_N - 1)) * (frame.plotH - cellH);
+            ctx.fillRect(px, py, cellW + 0.6, cellH + 0.6);
+          }
+        }
+        ctx.restore();
+      }
+
+      function drawPoints(ctx, frame, pts, colors) {
+        var bestIdx = -1;
+        var bestScore = -1;
+        pts.forEach(function (p, idx) {
+          if (p.score > bestScore) {
+            bestScore = p.score;
+            bestIdx = idx;
+          }
+        });
+
+        pts.forEach(function (p, idx) {
+          var px = frame.xToPx(p.x);
+          var py = frame.yToPx(p.y);
+          var col = scoreColor(p.score, colors);
+
+          if (idx === bestIdx && p.score > 0) {
+            ctx.beginPath();
+            ctx.strokeStyle = colors.fg;
+            ctx.lineWidth = 2;
+            ctx.arc(px, py, 8, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          ctx.beginPath();
+          ctx.fillStyle = col;
+          ctx.arc(px, py, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = colors.card;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          ctx.font = 'bold 12px sans-serif';
+          ctx.fillStyle = colors.fg;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          var lx = Math.min(frame.pad.left + frame.plotW - 14, px + 6);
+          var ly = Math.max(frame.pad.top + 12, py - 3);
+          ctx.fillText(String(idx + 1), lx, ly);
+        });
+      }
+
+      function drawLeft(colors) {
+        var size = setupCanvas(leftCanvas, leftCtx);
+        if (!size) return;
+        var frame = drawPlotFrame(leftCtx, size.w, size.h, colors);
+
+        if (peekFog) {
+          var trueGrid = [];
+          for (var gy = 0; gy < GRID_N; gy++) {
+            var y = gy / (GRID_N - 1);
+            var row = [];
+            for (var gx = 0; gx < GRID_N; gx++) {
+              var x = gx / (GRID_N - 1);
+              row.push(hiddenScore(x, y) / 100);
+            }
+            trueGrid.push(row);
+          }
+          drawHeatmap(leftCtx, frame, trueGrid, colors.success, 0.55);
+
+          var tx = frame.xToPx(0.50);
+          var ty = frame.yToPx(0.28);
+          leftCtx.save();
+          leftCtx.strokeStyle = colors.fg;
+          leftCtx.lineWidth = 1.5;
+          leftCtx.beginPath();
+          leftCtx.moveTo(tx - 6, ty);
+          leftCtx.lineTo(tx + 6, ty);
+          leftCtx.moveTo(tx, ty - 6);
+          leftCtx.lineTo(tx, ty + 6);
+          leftCtx.stroke();
+          leftCtx.restore();
+        } else {
+          leftCtx.save();
+          leftCtx.fillStyle = colors.muted;
+          leftCtx.globalAlpha = 0.08;
+          leftCtx.fillRect(frame.pad.left, frame.pad.top, frame.plotW, frame.plotH);
+          leftCtx.globalAlpha = 0.65;
+          leftCtx.font = '12px sans-serif';
+          leftCtx.textAlign = 'center';
+          leftCtx.textBaseline = 'top';
+          leftCtx.fillText('Hidden under fog', frame.pad.left + frame.plotW / 2, frame.pad.top + 6);
+          leftCtx.restore();
+        }
+
+        if (strategy === 'sweep' && points.length > 0) {
+          leftCtx.save();
+          leftCtx.strokeStyle = colors.muted;
+          leftCtx.globalAlpha = 0.55;
+          leftCtx.setLineDash([4, 4]);
+          leftCtx.beginPath();
+          leftCtx.moveTo(frame.pad.left, frame.yToPx(0.50));
+          leftCtx.lineTo(frame.pad.left + frame.plotW, frame.yToPx(0.50));
+          if (points.length >= 10) {
+            var plan = getSweepPlan(points);
+            leftCtx.moveTo(frame.xToPx(plan.bestX), frame.pad.top);
+            leftCtx.lineTo(frame.xToPx(plan.bestX), frame.pad.top + frame.plotH);
+          }
+          leftCtx.stroke();
+          leftCtx.restore();
+        }
+
+        drawPoints(leftCtx, frame, points, colors);
+      }
+
+      function drawRight(colors, gp) {
+        var size = setupCanvas(rightCanvas, rightCtx);
+        if (!size) return;
+        var frame = drawPlotFrame(rightCtx, size.w, size.h, colors);
+
+        if (strategy === 'bo') {
+          rightTitle.textContent = "BO's live mental map (guess + next pick)";
+          if (!gp) {
+            rightCtx.save();
+            rightCtx.fillStyle = colors.muted;
+            rightCtx.globalAlpha = 0.08;
+            rightCtx.fillRect(frame.pad.left, frame.pad.top, frame.plotW, frame.plotH);
+            rightCtx.globalAlpha = 0.75;
+            rightCtx.font = '12px sans-serif';
+            rightCtx.textAlign = 'center';
+            rightCtx.textBaseline = 'middle';
+            rightCtx.fillText('Uniform fog \u2014 no tests yet', frame.pad.left + frame.plotW / 2, frame.pad.top + frame.plotH / 2);
+            rightCtx.restore();
+          } else {
+            drawHeatmap(rightCtx, frame, gp.muGrid, colors.primary, 0.58);
+            drawPoints(rightCtx, frame, points, colors);
+
+            if (points.length < MAX_TESTS.bo && gp.bestNext) {
+              var target = points.length < BO_SEEDS.length ? BO_SEEDS[points.length] : gp.bestNext;
+              var nx = frame.xToPx(target.x);
+              var ny = frame.yToPx(target.y);
+              rightCtx.save();
+              rightCtx.strokeStyle = colors.fg;
+              rightCtx.lineWidth = 2;
+              rightCtx.setLineDash([3, 2]);
+              rightCtx.beginPath();
+              rightCtx.arc(nx, ny, 8.5, 0, Math.PI * 2);
+              rightCtx.stroke();
+              rightCtx.setLineDash([]);
+              rightCtx.font = 'bold 12px sans-serif';
+              rightCtx.fillStyle = colors.fg;
+              rightCtx.textAlign = target.x > 0.75 ? 'right' : 'left';
+              rightCtx.textBaseline = 'middle';
+              rightCtx.fillText('Next', target.x > 0.75 ? nx - 11 : nx + 11, ny);
+              rightCtx.restore();
+            }
+          }
+        } else if (strategy === 'sweep') {
+          rightTitle.textContent = "Sweep's script (no mental map)";
+          var plan = getSweepPlan(points);
+          rightCtx.save();
+          rightCtx.strokeStyle = colors.muted;
+          rightCtx.lineWidth = 1.5;
+          rightCtx.setLineDash([4, 4]);
+          rightCtx.beginPath();
+          rightCtx.moveTo(frame.pad.left, frame.yToPx(0.50));
+          rightCtx.lineTo(frame.pad.left + frame.plotW, frame.yToPx(0.50));
+          if (points.length >= 10) {
+            rightCtx.moveTo(frame.xToPx(plan.bestX), frame.pad.top);
+            rightCtx.lineTo(frame.xToPx(plan.bestX), frame.pad.top + frame.plotH);
+          }
+          rightCtx.stroke();
+          rightCtx.setLineDash([]);
+          rightCtx.font = '12px sans-serif';
+          rightCtx.fillStyle = colors.muted;
+          rightCtx.textAlign = 'center';
+          rightCtx.textBaseline = 'top';
+          rightCtx.fillText("Fixed 2-line script \u2014 doesn't learn the tilt", frame.pad.left + frame.plotW / 2, frame.pad.top + 8);
+          rightCtx.restore();
+          drawPoints(rightCtx, frame, points, colors);
+        } else {
+          rightTitle.textContent = "Grid's script (no mental map)";
+          var gridPlan = getGridPlan();
+          rightCtx.save();
+          gridPlan.forEach(function (p, idx) {
+            if (idx < points.length) return;
+            rightCtx.beginPath();
+            rightCtx.strokeStyle = colors.muted;
+            rightCtx.globalAlpha = 0.45;
+            rightCtx.lineWidth = 1;
+            rightCtx.arc(frame.xToPx(p.x), frame.yToPx(p.y), 4, 0, Math.PI * 2);
+            rightCtx.stroke();
+          });
+          rightCtx.font = '12px sans-serif';
+          rightCtx.fillStyle = colors.muted;
+          rightCtx.globalAlpha = 0.85;
+          rightCtx.textAlign = 'center';
+          rightCtx.textBaseline = 'top';
+          rightCtx.fillText('Checks every square blindly', frame.pad.left + frame.plotW / 2, frame.pad.top + 8);
+          rightCtx.restore();
+          drawPoints(rightCtx, frame, points, colors);
+        }
+      }
+
+      function updateUI(colors) {
+        btnSweep.className = strategy === 'sweep' ? 'lab-btn active' : 'lab-btn';
+        btnGrid.className = strategy === 'grid' ? 'lab-btn active' : 'lab-btn';
+        btnBo.className = strategy === 'bo' ? 'lab-btn active' : 'lab-btn';
+
+        var maxT = MAX_TESTS[strategy];
+        var done = points.length >= maxT;
+        stepBtn.disabled = done;
+        runBtn.disabled = done;
+
+        var best = points.reduce(function (acc, p) { return Math.max(acc, p.score); }, 0);
+        var bestInt = Math.round(best);
+        statusMain.style.color = points.length === 0 ? colors.muted : (bestInt >= 85 ? colors.success : bestInt >= 50 ? colors.warning : colors.error);
+        statusMain.textContent = 'Tests used: ' + points.length + ' / ' + maxT + '  \u00b7  Best margin found: ' + (points.length === 0 ? '\u2014' : bestInt + '%');
+
+        var parts = [];
+        if (bestHistory.sweep) parts.push('1D: ' + bestHistory.sweep.best + '% (' + bestHistory.sweep.tests + ')');
+        if (bestHistory.grid) parts.push('Grid: ' + bestHistory.grid.best + '% (' + bestHistory.grid.tests + ')');
+        if (bestHistory.bo) parts.push('BO: ' + bestHistory.bo.best + '% (' + bestHistory.bo.tests + ')');
+        scoreboard.textContent = parts.join(' \u00b7 ');
+      }
+
+      function render() {
+        var colors = getThemeColors();
+        var gp = strategy === 'bo' ? fitGP(points) : null;
+        updateUI(colors);
+        drawLeft(colors);
+        drawRight(colors, gp);
+      }
+
+      function switchStrategy(nextStrat) {
+        strategy = nextStrat;
+        points = [];
+        render();
+      }
+
+      btnSweep.addEventListener('click', function () { switchStrategy('sweep'); });
+      btnGrid.addEventListener('click', function () { switchStrategy('grid'); });
+      btnBo.addEventListener('click', function () { switchStrategy('bo'); });
+
+      stepBtn.addEventListener('click', function () {
+        if (stepOnce()) render();
+      });
+      runBtn.addEventListener('click', function () {
+        while (stepOnce()) {}
+        render();
+      });
+      resetBtn.addEventListener('click', function () {
+        points = [];
+        bestHistory[strategy] = null;
+        render();
+      });
+      peekToggle.addEventListener('change', function () {
+        peekFog = peekToggle.checked;
+        render();
+      });
+
+      window.addEventListener('message', function (e) {
+        if (e.data && e.data.type === 'studyhub-theme') {
+          document.documentElement.dataset.theme = e.data.theme;
+          render();
+        }
+      });
+
+      if (typeof ResizeObserver !== 'undefined') {
+        var ro = new ResizeObserver(render);
+        ro.observe(leftWrap);
+        ro.observe(rightWrap);
+      }
+      window.addEventListener('resize', render);
+
+      for (var i = 0; i < BO_SEEDS.length; i++) stepOnce();
+      render();
+    })();
+  </script>
+  <script src="lab-frame.js"></script>
+</body>
+</html>

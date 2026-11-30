@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lab 03 — Receiver Knobs (Phase &amp; Vref)</title>
+  <link rel="stylesheet" href="lab-common.css" />
+</head>
+<body>
+  <div class="lab-root">
+    <!-- Row 1: Wire mode buttons + reset + hint -->
+    <div class="lab-row-between lab-divider-b">
+      <div class="lab-row">
+        <button id="mode-lopsided" type="button" class="lab-btn active">Real wire (lopsided)</button>
+        <button id="mode-symmetric" type="button" class="lab-btn">Ideal wire (symmetric)</button>
+        <button id="reset-btn" type="button" class="lab-btn">Reset to (0.50, 0.50)</button>
+      </div>
+      <span class="lab-muted">Drag the crosshair or use the sliders</span>
+    </div>
+
+    <!-- Row 2: Two sliders -->
+    <div class="lab-grid-2">
+      <label class="lab-row-between" style="color:var(--muted-foreground)">
+        <span>WHEN to look (Phase)</span>
+        <span class="lab-row">
+          <input id="phase-slider" type="range" min="0.10" max="1.50" step="0.01" value="0.50" class="lab-slider" style="width:120px" />
+          <span id="phase-val" class="lab-mono" style="width:58px;text-align:right;color:var(--foreground);font-weight:600">0.50 bit</span>
+        </span>
+      </label>
+      <label class="lab-row-between" style="color:var(--muted-foreground)">
+        <span>0 vs 1 line (Vref)</span>
+        <span class="lab-row">
+          <input id="vref-slider" type="range" min="0.05" max="0.95" step="0.01" value="0.50" class="lab-slider" style="width:120px" />
+          <span id="vref-val" class="lab-mono" style="width:42px;text-align:right;color:var(--foreground);font-weight:600">0.50</span>
+        </span>
+      </label>
+    </div>
+
+    <!-- Interactive eye + crosshair canvas -->
+    <div id="canvas-wrap" class="lab-canvas-wrap" style="height:260px">
+      <canvas id="eye-canvas" class="lab-canvas" style="cursor:crosshair;touch-action:none"></canvas>
+    </div>
+
+    <!-- Bottom live status & cushion readout bar -->
+    <div class="lab-row-between lab-divider-t">
+      <div class="lab-legend">
+        <span class="lab-legend-item"><span id="swatch-one" class="lab-swatch"></span> 1 bits</span>
+        <span class="lab-legend-item"><span id="swatch-zero" class="lab-swatch"></span> 0 bits</span>
+        <span class="lab-legend-item"><span class="lab-eye-box"></span> Safe eye</span>
+        <span id="key-err" class="lab-legend-item lab-hidden"><span class="lab-swatch" style="background:var(--error)"></span> Misread bits</span>
+      </div>
+      <div id="status-text" class="lab-status"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var initialTheme = new URLSearchParams(window.location.search).get('theme');
+      if (initialTheme === 'dark' || initialTheme === 'light') {
+        document.documentElement.dataset.theme = initialTheme;
+      }
+
+      var STREAM = [0, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0];
+      var seed = 42;
+      while (STREAM.length < 133) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        STREAM.push((seed >>> 31) & 1);
+      }
+
+      var WARMUP = 3;
+      var NUM_SLICES = 120;
+      var SLICE_SPAN = 1.60;
+      var DX = 0.01;
+      var SUB_STEPS = 100;
+      var GRID_LEN = Math.round(SLICE_SPAN / DX) + 1;
+      var PAD = { left: 44, right: 16, top: 14, bottom: 24 };
+
+      var mode = 'lopsided';
+      var phase = 0.50;
+      var vref = 0.50;
+      var dragging = false;
+
+      var btnLopsided = document.getElementById('mode-lopsided');
+      var btnSymmetric = document.getElementById('mode-symmetric');
+      var btnReset = document.getElementById('reset-btn');
+      var phaseSlider = document.getElementById('phase-slider');
+      var vrefSlider = document.getElementById('vref-slider');
+      var phaseVal = document.getElementById('phase-val');
+      var vrefVal = document.getElementById('vref-val');
+      var swatchOne = document.getElementById('swatch-one');
+      var swatchZero = document.getElementById('swatch-zero');
+      var keyErr = document.getElementById('key-err');
+      var statusText = document.getElementById('status-text');
+      var canvasWrap = document.getElementById('canvas-wrap');
+      var canvas = document.getElementById('eye-canvas');
+      var ctx = canvas.getContext('2d');
+
+      function clamp(val, lo, hi) {
+        return Math.max(lo, Math.min(hi, val));
+      }
+
+      function getThemeColors() {
+        var styles = getComputedStyle(document.documentElement);
+        var isDark = document.documentElement.dataset.theme === 'dark';
+        function readVar(name, lightFallback, darkFallback) {
+          var v = styles.getPropertyValue(name).trim();
+          return v || (isDark ? darkFallback : lightFallback);
+        }
+        return {
+          fg: readVar('--foreground', '#18181b', '#f1f5f9'),
+          muted: readVar('--muted-foreground', '#64748b', '#94a3b8'),
+          border: readVar('--card-border', '#e2e8f0', '#1e293b'),
+          card: readVar('--card', '#f8fafc', '#1e293b'),
+          primary: readVar('--primary', '#2563eb', '#60a5fa'),
+          one: readVar('--chart-1', '#2563eb', '#60a5fa'),
+          zero: readVar('--chart-2', '#d97706', '#f59e0b'),
+          success: readVar('--success', '#0f766e', '#34d399'),
+          warning: readVar('--warning', '#d97706', '#fbbf24'),
+          error: readVar('--error', '#dc2626', '#f87171'),
+        };
+      }
+
+      function simulateWire() {
+        var tauRise = mode === 'lopsided' ? 0.82 : 0.56;
+        var tauFall = mode === 'lopsided' ? 0.32 : 0.56;
+
+        var vAtStep = [];
+        var vStart = 0;
+
+        for (var k = 0; k < STREAM.length; k++) {
+          var u = STREAM[k];
+          var tau = u === 1 ? tauRise : tauFall;
+          for (var j = 0; j < SUB_STEPS; j++) {
+            var s = j / SUB_STEPS;
+            vAtStep.push(u + (vStart - u) * Math.exp(-s / tau));
+          }
+          vStart = u + (vStart - u) * Math.exp(-1.0 / tau);
+        }
+        vAtStep.push(vStart);
+
+        var slices = [];
+        var minOne = new Array(GRID_LEN).fill(Infinity);
+        var maxZero = new Array(GRID_LEN).fill(-Infinity);
+
+        for (var m = 0; m < NUM_SLICES; m++) {
+          var bitIdx = WARMUP + m;
+          var baseIdx = bitIdx * SUB_STEPS;
+          var pts = new Array(GRID_LEN);
+          var bitVal = STREAM[bitIdx];
+          for (var i = 0; i < GRID_LEN; i++) {
+            var val = vAtStep[baseIdx + i];
+            pts[i] = val;
+            if (bitVal === 1) {
+              if (val < minOne[i]) minOne[i] = val;
+            } else {
+              if (val > maxZero[i]) maxZero[i] = val;
+            }
+          }
+          slices.push({ bitVal: bitVal, pts: pts });
+        }
+        return { slices: slices, minOne: minOne, maxZero: maxZero };
+      }
+
+      function sampleAt(arr, x) {
+        var idxFloat = clamp(x / DX, 0, GRID_LEN - 1);
+        var i0 = Math.floor(idxFloat);
+        var i1 = Math.min(GRID_LEN - 1, i0 + 1);
+        var t = idxFloat - i0;
+        return arr[i0] * (1 - t) + arr[i1] * t;
+      }
+
+      function updateModeButtons() {
+        btnLopsided.className = mode === 'lopsided' ? 'lab-btn active' : 'lab-btn';
+        btnSymmetric.className = mode === 'symmetric' ? 'lab-btn active' : 'lab-btn';
+      }
+
+      function syncSliders() {
+        phaseSlider.value = phase.toFixed(2);
+        vrefSlider.value = vref.toFixed(2);
+        phaseVal.textContent = phase.toFixed(2) + ' bit';
+        vrefVal.textContent = vref.toFixed(2);
+      }
+
+      function drawCap(x, y, horizontal, color) {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (horizontal) {
+          ctx.moveTo(x - 4, y);
+          ctx.lineTo(x + 4, y);
+        } else {
+          ctx.moveTo(x, y - 4);
+          ctx.lineTo(x, y + 4);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function draw() {
+        var rect = canvas.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return;
+
+        var dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        var w = rect.width;
+        var h = rect.height;
+        var plotW = w - PAD.left - PAD.right;
+        var plotH = h - PAD.top - PAD.bottom;
+        var xToPx = function (x) { return PAD.left + (x / SLICE_SPAN) * plotW; };
+        var yToPx = function (y) { return PAD.top + (1 - y) * plotH; };
+
+        var colors = getThemeColors();
+        swatchOne.style.backgroundColor = colors.one;
+        swatchZero.style.backgroundColor = colors.zero;
+
+        var sim = simulateWire();
+        var slices = sim.slices, minOne = sim.minOne, maxZero = sim.maxZero;
+
+        ctx.clearRect(0, 0, w, h);
+
+        ctx.font = '12px sans-serif';
+        [0, 0.5, 1].forEach(function (yv) {
+          var py = yToPx(yv);
+          ctx.beginPath();
+          ctx.strokeStyle = colors.border;
+          ctx.lineWidth = 1;
+          ctx.moveTo(PAD.left, py);
+          ctx.lineTo(PAD.left + plotW, py);
+          ctx.stroke();
+
+          ctx.fillStyle = colors.muted;
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(yv === 0.5 ? '0.5' : String(yv), PAD.left - 8, py);
+        });
+
+        [0, 1.0, SLICE_SPAN].forEach(function (xv) {
+          var px = xToPx(xv);
+          ctx.beginPath();
+          ctx.strokeStyle = colors.border;
+          ctx.lineWidth = 1;
+          ctx.moveTo(px, PAD.top);
+          ctx.lineTo(px, PAD.top + plotH);
+          ctx.stroke();
+        });
+
+        ctx.fillStyle = colors.muted;
+        ctx.textBaseline = 'top';
+        ctx.textAlign = 'left';
+        ctx.fillText('Bit starts', xToPx(0), PAD.top + plotH + 6);
+        ctx.textAlign = 'center';
+        ctx.fillText('Bit ends', xToPx(1.0), PAD.top + plotH + 6);
+        ctx.textAlign = 'right';
+        ctx.fillText('Next bit', xToPx(SLICE_SPAN), PAD.top + plotH + 6);
+
+        var bestIdx = -1;
+        var bestGap = -Infinity;
+        for (var i = 0; i < GRID_LEN; i++) {
+          var g = minOne[i] - maxZero[i];
+          if (g > bestGap) {
+            bestGap = g;
+            bestIdx = i;
+          }
+        }
+        if (bestGap > 0.01) {
+          var iStart = bestIdx;
+          while (iStart > 0 && minOne[iStart - 1] > maxZero[iStart - 1]) iStart--;
+          var iEnd = bestIdx;
+          while (iEnd < GRID_LEN - 1 && minOne[iEnd + 1] > maxZero[iEnd + 1]) iEnd++;
+
+          ctx.save();
+          ctx.fillStyle = colors.success;
+          ctx.globalAlpha = 0.12;
+          ctx.beginPath();
+          for (var si = iStart; si <= iEnd; si++) {
+            var spx = xToPx(si * DX);
+            var spy = yToPx(minOne[si]);
+            if (si === iStart) ctx.moveTo(spx, spy);
+            else ctx.lineTo(spx, spy);
+          }
+          for (var ei = iEnd; ei >= iStart; ei--) {
+            ctx.lineTo(xToPx(ei * DX), yToPx(maxZero[ei]));
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        var passing = [];
+        var failing = [];
+        slices.forEach(function (sl) {
+          var v = sampleAt(sl.pts, phase);
+          var decoded = v >= vref ? 1 : 0;
+          if (decoded === sl.bitVal) passing.push(sl);
+          else failing.push(sl);
+        });
+
+        ctx.save();
+        ctx.lineWidth = 1.25;
+        ctx.globalAlpha = 0.22;
+        passing.forEach(function (sl) {
+          ctx.strokeStyle = sl.bitVal === 1 ? colors.one : colors.zero;
+          ctx.beginPath();
+          for (var pi = 0; pi < GRID_LEN; pi++) {
+            var px = xToPx(pi * DX);
+            var py = yToPx(sl.pts[pi]);
+            if (pi === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        });
+
+        if (failing.length > 0) {
+          ctx.lineWidth = 1.75;
+          ctx.globalAlpha = 0.65;
+          ctx.strokeStyle = colors.error;
+          failing.forEach(function (sl) {
+            ctx.beginPath();
+            for (var fi = 0; fi < GRID_LEN; fi++) {
+              var px = xToPx(fi * DX);
+              var py = yToPx(sl.pts[fi]);
+              if (fi === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+          });
+        }
+        ctx.restore();
+
+        var cx = xToPx(phase);
+        var cy = yToPx(vref);
+        ctx.save();
+        ctx.strokeStyle = colors.muted;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(cx, PAD.top);
+        ctx.lineTo(cx, PAD.top + plotH);
+        ctx.moveTo(PAD.left, cy);
+        ctx.lineTo(PAD.left + plotW, cy);
+        ctx.stroke();
+        ctx.restore();
+
+        var errors = failing.length;
+        if (errors > 0) keyErr.classList.remove('lab-hidden');
+        else keyErr.classList.add('lab-hidden');
+
+        if (errors === 0) {
+          var yTop = sampleAt(minOne, phase);
+          var yBot = sampleAt(maxZero, phase);
+          var vertCushion = Math.max(0, Math.min(yTop - vref, vref - yBot));
+
+          var xLeft = phase;
+          while (xLeft > 0) {
+            var nextXL = Math.max(0, xLeft - 0.005);
+            if (sampleAt(minOne, nextXL) > vref && sampleAt(maxZero, nextXL) < vref) xLeft = nextXL;
+            else break;
+          }
+          var xRight = phase;
+          while (xRight < SLICE_SPAN) {
+            var nextXR = Math.min(SLICE_SPAN, xRight + 0.005);
+            if (sampleAt(minOne, nextXR) > vref && sampleAt(maxZero, nextXR) < vref) xRight = nextXR;
+            else break;
+          }
+          var timeCushion = Math.max(0, Math.min(phase - xLeft, xRight - phase));
+
+          var vertColor = vertCushion < 0.14 ? colors.warning : colors.success;
+          var timeColor = timeCushion < 0.18 ? colors.warning : colors.success;
+          var handleColor = (vertCushion < 0.14 || timeCushion < 0.18) ? colors.warning : colors.success;
+
+          ctx.save();
+          ctx.strokeStyle = vertColor;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(cx, yToPx(yTop));
+          ctx.lineTo(cx, yToPx(yBot));
+          ctx.stroke();
+          drawCap(cx, yToPx(yTop), true, vertColor);
+          drawCap(cx, yToPx(yBot), true, vertColor);
+
+          ctx.strokeStyle = timeColor;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(xToPx(xLeft), cy);
+          ctx.lineTo(xToPx(xRight), cy);
+          ctx.stroke();
+          drawCap(xToPx(xLeft), cy, false, timeColor);
+          drawCap(xToPx(xRight), cy, false, timeColor);
+
+          ctx.beginPath();
+          ctx.fillStyle = colors.card;
+          ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = handleColor;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+          ctx.restore();
+
+          statusText.style.color = handleColor;
+          statusText.textContent = '0/' + NUM_SLICES + ' errors \u00b7 Vertical cushion: ' + vertCushion.toFixed(2) + ' \u00b7 Timing cushion: ' + timeCushion.toFixed(2) + ' bit';
+        } else {
+          ctx.save();
+          ctx.beginPath();
+          ctx.fillStyle = colors.card;
+          ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = colors.error;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          var msg = 'Hits blurry traces!';
+          ctx.font = 'bold 12px sans-serif';
+          var tw = ctx.measureText(msg).width;
+          var placeLeft = cx + tw + 20 > PAD.left + plotW;
+          var lx = placeLeft ? cx - tw - 12 : cx + 12;
+          var ly = clamp(cy - 10, PAD.top + 4, PAD.top + plotH - 22);
+          ctx.fillStyle = colors.card;
+          ctx.globalAlpha = 0.9;
+          ctx.fillRect(lx - 4, ly, tw + 8, 18);
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = colors.error;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(msg, lx, ly + 9);
+          ctx.restore();
+
+          statusText.style.color = colors.error;
+          statusText.textContent = errors + '/' + NUM_SLICES + ' bits misread \u2014 move crosshair into the green eye';
+        }
+      }
+
+      function updateFromPointer(e) {
+        var rect = canvas.getBoundingClientRect();
+        var plotW = rect.width - PAD.left - PAD.right;
+        var plotH = rect.height - PAD.top - PAD.bottom;
+        if (plotW <= 0 || plotH <= 0) return;
+
+        var xPx = e.clientX - rect.left;
+        var yPx = e.clientY - rect.top;
+        var rawPhase = ((xPx - PAD.left) / plotW) * SLICE_SPAN;
+        var rawVref = 1 - (yPx - PAD.top) / plotH;
+
+        phase = Math.round(clamp(rawPhase, 0.10, 1.50) * 100) / 100;
+        vref = Math.round(clamp(rawVref, 0.05, 0.95) * 100) / 100;
+        syncSliders();
+        draw();
+      }
+
+      canvas.addEventListener('pointerdown', function (e) {
+        dragging = true;
+        canvas.setPointerCapture(e.pointerId);
+        updateFromPointer(e);
+      });
+      canvas.addEventListener('pointermove', function (e) {
+        if (!dragging) return;
+        updateFromPointer(e);
+      });
+      canvas.addEventListener('pointerup', function (e) {
+        dragging = false;
+        if (canvas.hasPointerCapture(e.pointerId)) {
+          canvas.releasePointerCapture(e.pointerId);
+        }
+      });
+      canvas.addEventListener('pointercancel', function () {
+        dragging = false;
+      });
+
+      phaseSlider.addEventListener('input', function () {
+        phase = parseFloat(phaseSlider.value);
+        syncSliders();
+        draw();
+      });
+      vrefSlider.addEventListener('input', function () {
+        vref = parseFloat(vrefSlider.value);
+        syncSliders();
+        draw();
+      });
+
+      btnLopsided.addEventListener('click', function () {
+        mode = 'lopsided';
+        updateModeButtons();
+        draw();
+      });
+      btnSymmetric.addEventListener('click', function () {
+        mode = 'symmetric';
+        updateModeButtons();
+        draw();
+      });
+      btnReset.addEventListener('click', function () {
+        phase = 0.50;
+        vref = 0.50;
+        syncSliders();
+        draw();
+      });
+
+      window.addEventListener('message', function (e) {
+        if (e.data && e.data.type === 'studyhub-theme') {
+          document.documentElement.dataset.theme = e.data.theme;
+          draw();
+        }
+      });
+
+      if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(draw).observe(canvasWrap);
+      }
+      window.addEventListener('resize', draw);
+
+      updateModeButtons();
+      syncSliders();
+      draw();
+    })();
+  </script>
+  <script src="lab-frame.js"></script>
+</body>
+</html>

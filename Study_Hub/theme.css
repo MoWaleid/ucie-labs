@@ -1,0 +1,71 @@
+/* Study Hub look: colour and type for the hub and every lab live here.
+   "Field notebook": warm paper, dark ink, one clay accent, hairline rules, serif headings. */
+:root {
+  --hub-paper: #FAF7F1;
+  --hub-surface: #FFFDF9;
+  --hub-tint: #F2ECE1;
+  --hub-ink: #211C17;
+  --hub-muted: #6A6157;
+  --hub-rule: #E3DACB;
+  --hub-rule-strong: #C9BCA8;
+  --hub-accent: #A4461D;
+  --hub-accent-soft: rgba(164, 70, 29, 0.09);
+  --hub-on-accent: #FFF9F3;
+  --hub-good: #1D6B57;
+  --hub-good-soft: rgba(29, 107, 87, 0.14);
+  --hub-warn: #855700;
+  --hub-bad: #B0123C;
+  --hub-one: #2C5C8A;
+  --hub-zero: #A87A0C;
+  --hub-zone: #F6E3BC;
+  --hub-serif: "Sitka Text", "Iowan Old Style", Charter, Cambria, Georgia, serif;
+  --hub-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --hub-mono: "Cascadia Mono", Consolas, ui-monospace, Menlo, monospace;
+}
+
+[data-theme="dark"] {
+  --hub-paper: #181512;
+  --hub-surface: #201C18;
+  --hub-tint: #2A2520;
+  --hub-ink: #EEE7DC;
+  --hub-muted: #AB9F90;
+  --hub-rule: #37312A;
+  --hub-rule-strong: #52483D;
+  --hub-accent: #E39066;
+  --hub-accent-soft: rgba(227, 144, 102, 0.14);
+  --hub-on-accent: #1E140E;
+  --hub-good: #6FC4A9;
+  --hub-good-soft: rgba(111, 196, 169, 0.18);
+  --hub-warn: #DCAE58;
+  --hub-bad: #F7698C;
+  --hub-one: #7FB2E5;
+  --hub-zero: #DDB64A;
+  --hub-zone: #4A3C1F;
+}
+
+/* ---- motion-kit theme: the kit's variables, pointed at the colours above ---- */
+:root {
+  --font: var(--hub-sans);
+  --blue: var(--hub-accent);
+  --ink: var(--hub-ink);
+  --muted: var(--hub-muted);
+  --g1: var(--hub-rule);
+  --g2: var(--hub-rule-strong);
+  --g3: var(--hub-muted);
+  --g4: var(--hub-muted);
+  --tint: var(--hub-accent-soft);
+  --b2: var(--hub-rule-strong);
+  --b3: var(--hub-accent);
+}
+
+/* the kit hard-codes white surfaces; these keep dark mode correct */
+.mk-btn { background: var(--hub-surface); border: 1px solid var(--hub-rule-strong); border-radius: 4px; }
+.mk-btn:hover { border-color: var(--hub-accent); }
+.mk-btn-primary { background: var(--hub-accent); border-color: var(--hub-accent); color: var(--hub-on-accent); }
+.mk-input { background: var(--hub-surface); border: 1px solid var(--hub-rule-strong); border-radius: 4px; }
+.mk-slider input[type=range]::-webkit-slider-thumb { border-color: var(--hub-surface); }
+.mk-slider input[type=range]::-moz-range-thumb { border-color: var(--hub-surface); }
+.mk-switch::after { background: var(--hub-surface); }
+.mk-stats, .mk-panel, .mk-stage-box, .mk-mcell, .mk-dialog { background: var(--hub-surface); }
+.mk-toast { color: var(--hub-paper); }
+
