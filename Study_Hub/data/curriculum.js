@@ -239,7 +239,7 @@ window.STUDY_HUB_DATA = {
         "Start at 16 GT/s with per-wire delay OFF and try sweeping only the shared Clock knob — try getting all 3 wires green at once.",
         "Switch to 32 GT/s to see the safe windows shrink, then enable per-wire delay (deskew) to align all 3 wires."
       ],
-      "labPath": "../Visuals/skew-timing/index.html",
+      "labPath": "labs/06-skew-timing.html",
       "labHeight": 680,
       "labForceLight": false,
       "vocab": [

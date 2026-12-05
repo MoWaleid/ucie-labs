@@ -1,8 +1,10 @@
+<!DOCTYPE html>
+<html lang="en">
 <meta charset="utf-8">
 <meta name="claude:viewport-fit-sides" content="cover">
-<title>Skew Timing Lab</title>
-<link rel="stylesheet" href="motion/motion.css">
-<link rel="stylesheet" href="../../Study_Hub/theme.css">
+<title>Lab 06 — Skew Timing</title>
+<link rel="stylesheet" href="../motion/motion.css">
+<link rel="stylesheet" href="lab-common.css">
 <style>
   /* One column: tasks, controls, waveform, sweep map. A light instrument-sheet look on purpose. */
   :root { color-scheme: light; --safe: #0F766E; --bad: #B42318; --zone: #FBE9C6; --paper: #FFFFFF; }
@@ -30,7 +32,7 @@
   .mk-app h1 { font-family: var(--hub-serif); font-weight: 600; font-size: 26px; }
 </style>
 <div id="app"></div>
-<script src="motion/motion.js"></script>
+<script src="../motion/motion.js"></script>
 <script>
 "use strict";
 /* theme from the Study Hub: ?theme= on load, then messages when it is switched */
@@ -215,14 +217,4 @@ const fit = () => width.set(Math.max(320, Math.round(wrap.clientWidth)));
 new ResizeObserver(fit).observe(wrap);
 fit();
 </script>
-<script>
-(function () {
-  if (window.parent === window || typeof ResizeObserver === "undefined") return;
-  function post() {
-    var height = Math.ceil(document.body.getBoundingClientRect().height);
-    window.parent.postMessage({ type: "studyhub-height", height: height }, "*");
-  }
-  new ResizeObserver(post).observe(document.body);
-  window.addEventListener("load", post);
-})();
-</script>
+<script src="lab-frame.js"></script>
