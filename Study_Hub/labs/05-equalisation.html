@@ -5,21 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Lab 05 — Equalisation</title>
   <link rel="stylesheet" href="lab-common.css" />
+  <script src="lab-ui.js"></script>
 </head>
 <body>
   <div class="lab-root">
-    <!-- Row 1: Controls bar -->
-    <div class="lab-row-between lab-divider-b">
-      <label class="lab-label" style="flex:1;flex-wrap:wrap">
-        <span class="lab-caption">TX Equalisation (hold back repeats)</span>
-        <input id="eq-slider" type="range" min="0" max="48" step="0.1" value="0" class="lab-slider" style="width:160px" />
-        <span id="eq-label" class="lab-mono" style="color:var(--foreground);font-weight:600">0% (Off)</span>
-      </label>
-      <button id="ucie-btn" type="button" class="lab-btn">UCIe −2.2 dB</button>
-      <button id="reset-btn" type="button" class="lab-btn">Reset to 0%</button>
+    <div class="lab-panel">
+      <div class="lab-field">
+        <div class="lab-field-head"><label for="eq-slider">TX equalisation: post-cursor tap |C+1| (holds back repeated bits)</label><span id="eq-label" class="lab-value">0% (Off)</span></div>
+        <input id="eq-slider" type="range" min="0" max="48" step="0.1" value="0" data-default="0" class="lab-slider" />
+        <div class="lab-hint">Click a mark to jump there; double-click the slider to switch equalisation off. The best value depends on the wire.</div>
+      </div>
     </div>
 
-    <div id="tap-text" class="lab-mono lab-muted" style="font-size:12px"></div>
+    <div id="stats" class="lab-stats" aria-live="polite"></div>
 
     <!-- Row 2: Two side-by-side canvases -->
     <div class="lab-grid-2">
@@ -44,7 +42,7 @@
         <span class="lab-legend-item"><span class="lab-line-solid"></span> Arrives at Chip B</span>
         <span class="lab-legend-item"><span class="lab-eye-box"></span> Open eye</span>
       </div>
-      <div id="readout-text" class="lab-status"></div>
+      <span class="lab-hint">Hover the left plot to read the voltage</span>
     </div>
   </div>
 
@@ -76,8 +74,9 @@
 
       var eqSlider = document.getElementById('eq-slider');
       var eqLabel = document.getElementById('eq-label');
-      var resetBtn = document.getElementById('reset-btn');
-      var readoutText = document.getElementById('readout-text');
+      var statsEl = document.getElementById('stats');
+      var eyeResult = null;
+      var wavePlot = null;
       var waveWrap = document.getElementById('wave-wrap');
       var eyeWrap = document.getElementById('eye-wrap');
       var waveCanvas = document.getElementById('wave-canvas');
@@ -192,7 +191,7 @@
 
         waveCtx.clearRect(0, 0, w, h);
 
-        waveCtx.font = '12px sans-serif';
+        waveCtx.font = LabUI.font(12);
         for (var k = 0; k <= SAMPLE.length; k++) {
           var px = xToPx(k);
           waveCtx.beginPath();
@@ -233,6 +232,7 @@
         });
 
         var sim = simulateSequence(SAMPLE, alpha);
+        wavePlot = { pad: pad, plotW: plotW, sim: sim };
 
         waveCtx.save();
         waveCtx.beginPath();
@@ -262,7 +262,7 @@
         }
         waveCtx.stroke();
 
-        waveCtx.font = '12px monospace';
+        waveCtx.font = LabUI.font(12, 0, true);
         for (var bk = 0; bk < SAMPLE.length; bk++) {
           var vEnd = sim.vAtStep[(bk + 1) * SUB_STEPS];
           var decoded = vEnd >= 0.5 ? 1 : 0;
@@ -302,7 +302,7 @@
 
         eyeCtx.clearRect(0, 0, w, h);
 
-        eyeCtx.font = '12px sans-serif';
+        eyeCtx.font = LabUI.font(12);
         [0, 0.5, 1].forEach(function (yv) {
           var py = yToPx(yv);
           eyeCtx.beginPath();
@@ -436,7 +436,7 @@
 
             var wx = xToPx((xLeft + xRight) / 2);
             eyeCtx.save();
-            eyeCtx.font = 'bold 12px sans-serif';
+            eyeCtx.font = LabUI.font(12, 600);
             var tw = eyeCtx.measureText('Width').width;
             eyeCtx.fillStyle = colors.card;
             eyeCtx.globalAlpha = 0.85;
@@ -455,7 +455,7 @@
           drawArrow(eyeCtx, hx, hyTop + 2, hx, hyBot - 2, colors.success);
 
           eyeCtx.save();
-          eyeCtx.font = 'bold 12px sans-serif';
+          eyeCtx.font = LabUI.font(12, 600);
           var htw = eyeCtx.measureText('Height').width;
           var labelX = Math.min(pad.left + plotW - htw - 8, hx + 6);
           var labelY = (hyTop + hyBot) / 2 - 8;
@@ -469,12 +469,11 @@
           eyeCtx.fillText('Height', labelX, labelY);
           eyeCtx.restore();
 
-          readoutText.style.color = bestGap >= 0.20 ? colors.success : colors.warning;
-          readoutText.textContent = 'Eye height: ' + bestGap.toFixed(2) + '  \u00b7  Eye width: ' + eyeWidth.toFixed(2) + ' bit';
+          eyeResult = { h: bestGap, w: eyeWidth };
         } else {
           var msg = 'Eye closed \u2014 1s and 0s collide!';
           eyeCtx.save();
-          eyeCtx.font = 'bold 12px sans-serif';
+          eyeCtx.font = LabUI.font(12, 600);
           var mtw = eyeCtx.measureText(msg).width;
           var bx = pad.left + plotW / 2 - mtw / 2 - 10;
           var by = pad.top + plotH / 2 - 13;
@@ -491,8 +490,7 @@
           eyeCtx.fillText(msg, pad.left + plotW / 2, pad.top + plotH / 2);
           eyeCtx.restore();
 
-          readoutText.style.color = colors.error;
-          readoutText.textContent = 'Eye closed (height: 0.00, width: 0.00)';
+          eyeResult = { h: 0, w: 0 };
         }
       }
 
@@ -500,10 +498,17 @@
         var alpha = eqPct / 100;
         var colors = getThemeColors();
         eqLabel.textContent = getEqTag(eqPct);
-        document.getElementById('tap-text').textContent = '2-tap filter: C0 = ' + (1 - alpha).toFixed(3) + ', C+1 = ' + (-alpha).toFixed(3) +
-          '  \u00b7  de-emphasis ' + (20 * Math.log10(1 - 2 * alpha)).toFixed(1) + ' dB  \u00b7  best value depends on the wire';
         drawWave(alpha, colors);
         drawEye(alpha, colors);
+        var open = eyeResult && eyeResult.h > 0;
+        LabUI.stats(statsEl, [
+          { label: 'Main tap C0', value: (1 - alpha).toFixed(3), sub: 'post tap C+1 = ' + (-alpha).toFixed(3) },
+          { label: 'De-emphasis', value: (20 * Math.log10(1 - 2 * alpha)).toFixed(1) + ' dB', sub: 'repeated-bit swing vs. transition swing' },
+          { label: 'Eye height', value: open ? eyeResult.h.toFixed(2) : '0.00', sub: open ? 'voltage cushion' : 'eye closed',
+            tone: open ? (eyeResult.h >= 0.2 ? 'good' : 'warn') : 'bad' },
+          { label: 'Eye width', value: (open ? eyeResult.w : 0).toFixed(2) + ' bit', sub: open ? 'timing cushion' : 'eye closed',
+            tone: open ? (eyeResult.w >= 0.3 ? 'good' : 'warn') : 'bad' },
+        ]);
       }
 
       eqSlider.addEventListener('input', function () {
@@ -511,16 +516,16 @@
         render();
       });
 
-      resetBtn.addEventListener('click', function () {
-        eqPct = 0;
-        eqSlider.value = '0';
-        render();
-      });
-
-      document.getElementById('ucie-btn').addEventListener('click', function () {
-        eqPct = 11.2;
-        eqSlider.value = '11.2';
-        render();
+      LabUI.marks(eqSlider, [
+        { value: 0, label: 'Off' }, { value: 11.2, label: 'UCIe \u22122.2 dB' }, { value: 35, label: 'Sweet spot' }, { value: 46, label: 'Over-boosted' },
+      ]);
+      LabUI.hover(waveCanvas, function (x) {
+        if (!wavePlot) return null;
+        var t = (x - wavePlot.pad.left) / wavePlot.plotW * SAMPLE.length;
+        if (t < 0 || t >= SAMPLE.length) return null;
+        var k = Math.floor(t);
+        var v = wavePlot.sim.vAtStep[Math.min(wavePlot.sim.vAtStep.length - 1, Math.round(t * SUB_STEPS))];
+        return { x: x, text: 'bit ' + (k + 1) + ' (' + SAMPLE[k] + ')  sent ' + wavePlot.sim.txLevels[k].toFixed(2) + '  arrives ' + v.toFixed(2) };
       });
 
       window.addEventListener('message', function (e) {

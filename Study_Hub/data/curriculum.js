@@ -152,7 +152,7 @@ window.STUDY_HUB_DATA = {
         "Bayesian Optimisation (BO) fits a live interpolated mental map (surrogate model) after every measurement and uses an acquisition function to pick the next point balancing high predicted margin and unexplored fog."
       ],
       "tryThis": [
-        "Run '1D Sweep' ('Run all') and note where its best margin stalls (~39%).",
+        "Choose '1D Sweep', press 'Finish' and note where its best margin stalls (~39%).",
         "Switch to 'Smart Search (BO)' and click '+1 test' step by step from #5 onward — watch the shaded mental map reshape after each dot.",
         "Toggle 'Peek under fog' to reveal the hidden tilted hill and verify why 1D Sweep missed the true 100% peak."
       ],

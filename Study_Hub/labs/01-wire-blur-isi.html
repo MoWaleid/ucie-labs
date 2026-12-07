@@ -5,28 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Lab 01 — Wire Blur &amp; ISI</title>
   <link rel="stylesheet" href="lab-common.css" />
+  <script src="lab-ui.js"></script>
 </head>
 <body>
   <div class="lab-root">
-    <!-- Controls row 1: presets + wire speed slider -->
-    <div class="lab-row-between lab-divider-b">
-      <div class="lab-row">
-        <button id="preset-lonely" type="button" class="lab-btn">Lonely 1</button>
-        <button id="preset-row" type="button" class="lab-btn">Row of 1s</button>
-        <button id="preset-flip" type="button" class="lab-btn">Fast flip-flop</button>
+    <div class="lab-panel">
+      <div class="lab-field">
+        <div class="lab-field-head"><span>Bits sent</span><small>click a bit to flip it</small></div>
+        <div class="lab-seg">
+          <button id="preset-lonely" type="button" class="lab-btn">Lonely 1</button>
+          <button id="preset-row" type="button" class="lab-btn">Row of 1s</button>
+          <button id="preset-flip" type="button" class="lab-btn">Fast flip-flop</button>
+        </div>
+        <div id="bit-strip" class="lab-row"></div>
       </div>
-      <label class="lab-label">
-        <span>Wire speed</span>
-        <input id="speed-slider" type="range" min="0.08" max="1.80" step="0.02" value="1.00" class="lab-slider" style="width:120px" />
-        <span id="speed-label" class="lab-mono" style="width:68px;text-align:right;color:var(--foreground);font-weight:600">Fast</span>
-      </label>
+      <div class="lab-field">
+        <div class="lab-field-head"><label for="speed-slider">Wire speed</label><span id="speed-label" class="lab-value">Fast</span></div>
+        <input id="speed-slider" type="range" min="0.08" max="1.80" step="0.02" value="1.00" data-default="1.00" class="lab-slider"
+               aria-describedby="speed-hint" />
+        <div id="speed-hint" class="lab-hint">How long the wire takes to settle, compared with one bit. Double-click the slider to reset.</div>
+      </div>
     </div>
 
-    <!-- Controls row 2: clickable bit strip -->
-    <div class="lab-row">
-      <span class="lab-muted">Click any bit to flip:</span>
-      <div id="bit-strip" class="lab-row"></div>
-    </div>
+    <div id="stats" class="lab-stats" aria-live="polite"></div>
 
     <!-- Waveform canvas -->
     <div id="canvas-wrap" class="lab-canvas-wrap" style="height:250px">
@@ -44,7 +45,7 @@
           Read right / misread
         </span>
       </div>
-      <div id="status-text" class="lab-status"></div>
+      <span class="lab-hint">Hover the plot to read the voltage</span>
     </div>
   </div>
 
@@ -67,7 +68,8 @@
       var slider = document.getElementById('speed-slider');
       var speedLabel = document.getElementById('speed-label');
       var bitStrip = document.getElementById('bit-strip');
-      var statusText = document.getElementById('status-text');
+      var statsEl = document.getElementById('stats');
+      var lastPlot = null;
       var canvasWrap = document.getElementById('canvas-wrap');
       var canvas = document.getElementById('wave-canvas');
       var ctx = canvas.getContext('2d');
@@ -79,10 +81,8 @@
       };
 
       function getSpeedText(val) {
-        if (val <= 0.25) return 'Slow';
-        if (val <= 0.65) return 'Medium';
-        if (val <= 1.25) return 'Fast';
-        return 'Very fast';
+        var name = val <= 0.25 ? 'Slow' : val <= 0.65 ? 'Medium' : val <= 1.25 ? 'Fast' : 'Very fast';
+        return name + ' · τ = ' + val.toFixed(2) + ' bit';
       }
 
       function arraysEqual(a, b) {
@@ -102,7 +102,8 @@
           var btn = document.createElement('button');
           btn.type = 'button';
           btn.textContent = String(b);
-          btn.title = 'Toggle Bit ' + (idx + 1);
+          btn.title = 'Flip bit ' + (idx + 1);
+          btn.setAttribute('aria-label', 'Bit ' + (idx + 1) + ' is ' + b + ', click to flip');
           btn.className = b === 1 ? 'lab-bit on' : 'lab-bit';
           btn.addEventListener('click', function () {
             bits[idx] = bits[idx] === 1 ? 0 : 1;
@@ -183,7 +184,7 @@
 
         ctx.clearRect(0, 0, w, h);
 
-        ctx.font = '12px sans-serif';
+        ctx.font = LabUI.font(12);
         ctx.textAlign = 'center';
         for (var k = 0; k <= bits.length; k++) {
           var px = xToPx(k);
@@ -260,7 +261,7 @@
         ctx.stroke();
 
         var errors = 0;
-        ctx.font = '12px monospace';
+        ctx.font = LabUI.font(12, 0, true);
         sim.samples.forEach(function (s) {
           if (!s.ok) errors++;
           var px = xToPx(s.x);
@@ -281,13 +282,21 @@
           ctx.fillText(labelText, px - 4, labelY);
         });
 
-        if (errors === 0) {
-          statusText.style.color = colors.success;
-          statusText.textContent = bits.length + '/' + bits.length + ' bits read right';
-        } else {
-          statusText.style.color = colors.error;
-          statusText.textContent = errors + (errors === 1 ? ' bit misread' : ' bits misread');
-        }
+        lastPlot = { xToBit: function (px) { return (px - pad.left) / plotW * bits.length; }, xToPx: xToPx, curve: sim.curve };
+
+        var ones = sim.samples.filter(function (s) { return s.sent === 1; });
+        var zeros = sim.samples.filter(function (s) { return s.sent === 0; });
+        var weakOne = ones.length ? Math.min.apply(null, ones.map(function (s) { return s.vEnd; })) : null;
+        var strongZero = zeros.length ? Math.max.apply(null, zeros.map(function (s) { return s.vEnd; })) : null;
+        LabUI.stats(statsEl, [
+          { label: 'Bits read right', value: (bits.length - errors) + ' / ' + bits.length,
+            sub: errors ? errors + (errors === 1 ? ' bit misread' : ' bits misread') : 'every bit decoded', tone: errors ? 'bad' : 'good' },
+          { label: 'Weakest 1 at its end', value: weakOne == null ? '—' : weakOne.toFixed(2),
+            sub: weakOne == null ? 'no 1s sent' : weakOne >= 0.5 ? 'above the 0.5 line' : 'below 0.5: read as 0', tone: weakOne == null ? '' : weakOne >= 0.5 ? 'good' : 'bad' },
+          { label: 'Strongest 0 at its end', value: strongZero == null ? '—' : strongZero.toFixed(2),
+            sub: strongZero == null ? 'no 0s sent' : strongZero < 0.5 ? 'below the 0.5 line' : 'above 0.5: read as 1', tone: strongZero == null ? '' : strongZero < 0.5 ? 'good' : 'bad' },
+          { label: 'Wire time constant', value: tau.toFixed(2) + ' bit', sub: getSpeedText(tau).split(' \u00b7')[0].toLowerCase() + ' wire' },
+        ]);
       }
 
       presetButtons.lonely.addEventListener('click', function () {
@@ -307,6 +316,18 @@
         renderBitStrip();
         updatePresetHighlight();
         draw();
+      });
+
+      LabUI.marks(slider, [
+        { value: 0.16, label: 'Slow' }, { value: 0.5, label: 'Medium' }, { value: 1, label: 'Fast' }, { value: 1.6, label: 'Very fast' },
+      ]);
+      LabUI.hover(canvas, function (x) {
+        if (!lastPlot) return null;
+        var t = lastPlot.xToBit(x);
+        if (t < 0 || t > bits.length) return null;
+        var i = Math.min(lastPlot.curve.length - 1, Math.round(t * 32));
+        var k = Math.min(bits.length - 1, Math.floor(t));
+        return { x: x, text: 'bit ' + (k + 1) + ' (sent ' + bits[k] + ')  v = ' + lastPlot.curve[i].y.toFixed(2) };
       });
 
       slider.addEventListener('input', function () {

@@ -5,26 +5,35 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Lab 04 — Blind Search &amp; Bayesian Optimisation</title>
   <link rel="stylesheet" href="lab-common.css" />
+  <script src="lab-ui.js"></script>
 </head>
 <body>
   <div class="lab-root">
-    <!-- Row 1: Strategy tabs, step controls, Peek under fog -->
-    <div class="lab-row-between lab-divider-b">
-      <div class="lab-row">
-        <button id="strat-sweep" type="button" class="lab-btn">1D Sweep</button>
-        <button id="strat-grid" type="button" class="lab-btn">Grid Search</button>
-        <button id="strat-bo" type="button" class="lab-btn active">Smart Search (BO)</button>
+    <div class="lab-panel">
+      <div class="lab-field">
+        <div class="lab-field-head"><span>Search strategy</span><small>switching starts a new search</small></div>
+        <div class="lab-seg">
+          <button id="strat-sweep" type="button" class="lab-btn">1D Sweep</button>
+          <button id="strat-grid" type="button" class="lab-btn">Grid Search</button>
+          <button id="strat-bo" type="button" class="lab-btn active">Smart Search (BO)</button>
+        </div>
       </div>
-      <div class="lab-row">
-        <button id="step-btn" type="button" class="lab-btn lab-btn-primary">+1 test</button>
-        <button id="run-btn" type="button" class="lab-btn">Run all</button>
-        <button id="reset-btn" type="button" class="lab-btn">Reset</button>
-        <label class="lab-label" style="cursor:pointer;user-select:none;margin-left:4px">
-          <input id="peek-toggle" type="checkbox" class="lab-slider" />
-          <span>Peek under fog</span>
-        </label>
+      <div class="lab-field">
+        <div class="lab-field-head"><span>Run the tests</span><span id="budget" class="lab-value"></span></div>
+        <div class="lab-row">
+          <button id="step-btn" type="button" class="lab-btn lab-btn-primary">+1 test</button>
+          <button id="play-btn" type="button" class="lab-btn">▶ Play</button>
+          <button id="run-btn" type="button" class="lab-btn">Finish</button>
+          <button id="reset-btn" type="button" class="lab-btn">Reset</button>
+          <label class="lab-label" style="cursor:pointer;user-select:none;margin-left:4px">
+            <input id="peek-toggle" type="checkbox" />
+            <span>Peek under fog</span>
+          </label>
+        </div>
       </div>
     </div>
+
+    <div id="stats" class="lab-stats" aria-live="polite"></div>
 
     <!-- Row 2: Two side-by-side canvases -->
     <div class="lab-grid-2">
@@ -42,10 +51,15 @@
       </div>
     </div>
 
-    <!-- Row 3: Live scoreboard & comparison strip -->
-    <div class="lab-row-between lab-divider-t">
-      <div id="status-main" class="lab-status"></div>
-      <div id="scoreboard" class="lab-muted lab-mono" style="font-size:12px"></div>
+    <div class="lab-legend">
+      <span class="lab-legend-item"><span class="lab-dot" style="background:var(--error)"></span><span class="lab-dot" style="background:var(--warning)"></span><span class="lab-dot" style="background:var(--success)"></span> Test result: poor / fair / good margin</span>
+      <span class="lab-legend-item"><span class="lab-dot" style="background:none;border:2px solid var(--foreground)"></span> Best so far</span>
+      <span class="lab-hint">Hover a dot to read it</span>
+    </div>
+
+    <div class="lab-col lab-divider-t">
+      <div class="lab-caption">Best margin found by each strategy</div>
+      <div id="scoreboard" class="lab-bars"></div>
     </div>
   </div>
 
@@ -81,7 +95,12 @@
       var resetBtn = document.getElementById('reset-btn');
       var peekToggle = document.getElementById('peek-toggle');
       var rightTitle = document.getElementById('right-title');
-      var statusMain = document.getElementById('status-main');
+      var statsEl = document.getElementById('stats');
+      var budgetEl = document.getElementById('budget');
+      var playBtn = document.getElementById('play-btn');
+      var timer = null;
+      var leftFrame = null;
+      var NAMES = { sweep: '1D Sweep', grid: 'Grid Search', bo: 'Smart Search (BO)' };
       var scoreboard = document.getElementById('scoreboard');
       var leftWrap = document.getElementById('left-wrap');
       var rightWrap = document.getElementById('right-wrap');
@@ -304,7 +323,7 @@
       }
 
       function drawPlotFrame(ctx, w, h, colors) {
-        var pad = { left: 36, right: 10, top: 8, bottom: 22 };
+        var pad = { left: 50, right: 10, top: 8, bottom: 38 };
         var plotW = w - pad.left - pad.right;
         var plotH = h - pad.top - pad.bottom;
         var xToPx = function (x) { return pad.left + x * plotW; };
@@ -316,7 +335,7 @@
         ctx.lineWidth = 1;
         ctx.strokeRect(pad.left, pad.top, plotW, plotH);
 
-        ctx.font = '12px sans-serif';
+        ctx.font = LabUI.font(12);
         ctx.fillStyle = colors.muted;
         [0, 0.5, 1].forEach(function (t) {
           var px = xToPx(t);
@@ -339,6 +358,16 @@
           ctx.textBaseline = 'middle';
           ctx.fillText(toVref(t).toFixed(1), pad.left - 5, py);
         });
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('Phase (bit)', pad.left + plotW / 2, h - 2);
+        ctx.save();
+        ctx.translate(13, pad.top + plotH / 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Vref', 0, 0);
+        ctx.restore();
 
         return { pad: pad, plotW: plotW, plotH: plotH, xToPx: xToPx, yToPx: yToPx };
       }
@@ -392,7 +421,7 @@
           ctx.lineWidth = 1;
           ctx.stroke();
 
-          ctx.font = 'bold 12px sans-serif';
+          ctx.font = LabUI.font(12, 600);
           ctx.fillStyle = colors.fg;
           ctx.textAlign = 'left';
           ctx.textBaseline = 'bottom';
@@ -406,6 +435,7 @@
         var size = setupCanvas(leftCanvas, leftCtx);
         if (!size) return;
         var frame = drawPlotFrame(leftCtx, size.w, size.h, colors);
+        leftFrame = frame;
 
         if (peekFog) {
           var trueGrid = [];
@@ -438,7 +468,7 @@
           leftCtx.globalAlpha = 0.08;
           leftCtx.fillRect(frame.pad.left, frame.pad.top, frame.plotW, frame.plotH);
           leftCtx.globalAlpha = 0.65;
-          leftCtx.font = '12px sans-serif';
+          leftCtx.font = LabUI.font(12);
           leftCtx.textAlign = 'center';
           leftCtx.textBaseline = 'top';
           leftCtx.fillText('Hidden under fog', frame.pad.left + frame.plotW / 2, frame.pad.top + 6);
@@ -478,7 +508,7 @@
             rightCtx.globalAlpha = 0.08;
             rightCtx.fillRect(frame.pad.left, frame.pad.top, frame.plotW, frame.plotH);
             rightCtx.globalAlpha = 0.75;
-            rightCtx.font = '12px sans-serif';
+            rightCtx.font = LabUI.font(12);
             rightCtx.textAlign = 'center';
             rightCtx.textBaseline = 'middle';
             rightCtx.fillText('Uniform fog \u2014 no tests yet', frame.pad.left + frame.plotW / 2, frame.pad.top + frame.plotH / 2);
@@ -499,7 +529,7 @@
               rightCtx.arc(nx, ny, 8.5, 0, Math.PI * 2);
               rightCtx.stroke();
               rightCtx.setLineDash([]);
-              rightCtx.font = 'bold 12px sans-serif';
+              rightCtx.font = LabUI.font(12, 600);
               rightCtx.fillStyle = colors.fg;
               rightCtx.textAlign = target.x > 0.75 ? 'right' : 'left';
               rightCtx.textBaseline = 'middle';
@@ -523,7 +553,7 @@
           }
           rightCtx.stroke();
           rightCtx.setLineDash([]);
-          rightCtx.font = '12px sans-serif';
+          rightCtx.font = LabUI.font(12);
           rightCtx.fillStyle = colors.muted;
           rightCtx.textAlign = 'center';
           rightCtx.textBaseline = 'top';
@@ -543,7 +573,7 @@
             rightCtx.arc(frame.xToPx(p.x), frame.yToPx(p.y), 4, 0, Math.PI * 2);
             rightCtx.stroke();
           });
-          rightCtx.font = '12px sans-serif';
+          rightCtx.font = LabUI.font(12);
           rightCtx.fillStyle = colors.muted;
           rightCtx.globalAlpha = 0.85;
           rightCtx.textAlign = 'center';
@@ -564,16 +594,36 @@
         stepBtn.disabled = done;
         runBtn.disabled = done;
 
-        var best = points.reduce(function (acc, p) { return Math.max(acc, p.score); }, 0);
-        var bestInt = Math.round(best);
-        statusMain.style.color = points.length === 0 ? colors.muted : (bestInt >= 85 ? colors.success : bestInt >= 50 ? colors.warning : colors.error);
-        statusMain.textContent = 'Tests used: ' + points.length + ' / ' + maxT + '  \u00b7  Best margin found: ' + (points.length === 0 ? '\u2014' : bestInt + '%');
+        playBtn.disabled = done && !timer;
+        budgetEl.textContent = points.length + ' / ' + maxT + ' tests';
 
-        var parts = [];
-        if (bestHistory.sweep) parts.push('1D: ' + bestHistory.sweep.best + '% (' + bestHistory.sweep.tests + ')');
-        if (bestHistory.grid) parts.push('Grid: ' + bestHistory.grid.best + '% (' + bestHistory.grid.tests + ')');
-        if (bestHistory.bo) parts.push('BO: ' + bestHistory.bo.best + '% (' + bestHistory.bo.tests + ')');
-        scoreboard.textContent = parts.join(' \u00b7 ');
+        var bestP = points.reduce(function (acc, p) { return !acc || p.score > acc.score ? p : acc; }, null);
+        var bestInt = bestP ? Math.round(bestP.score) : 0;
+        var tone = !bestP ? '' : bestInt >= 85 ? 'good' : bestInt >= 50 ? 'warn' : 'bad';
+        LabUI.stats(statsEl, [
+          { label: 'Tests used', value: points.length + ' / ' + maxT, sub: done ? 'budget spent' : (maxT - points.length) + ' left in the budget' },
+          { label: 'Best margin found', value: bestP ? bestInt + '%' : '\u2014', sub: bestP ? 'true peak is 100%' : 'no tests yet', tone: tone },
+          { label: 'Best setting so far', value: bestP ? '(' + toPhase(bestP.x).toFixed(2) + ', ' + toVref(bestP.y).toFixed(2) + ')' : '\u2014', sub: '(Phase in bit, Vref)' },
+        ]);
+
+        scoreboard.innerHTML = '';
+        ['sweep', 'grid', 'bo'].forEach(function (key) {
+          var h = bestHistory[key];
+          var name = document.createElement('span');
+          var bar = document.createElement('div');
+          var fill = document.createElement('span');
+          var val = document.createElement('span');
+          name.textContent = NAMES[key];
+          name.className = key === strategy ? 'now' : '';
+          bar.className = 'lab-bar';
+          fill.style.width = (h ? h.best : 0) + '%';
+          bar.appendChild(fill);
+          val.className = 'lab-mono';
+          val.textContent = h ? h.best + '% in ' + h.tests + ' tests' : 'not run yet';
+          scoreboard.appendChild(name);
+          scoreboard.appendChild(bar);
+          scoreboard.appendChild(val);
+        });
       }
 
       function render() {
@@ -584,7 +634,39 @@
         drawRight(colors, gp);
       }
 
+      function stopPlay() {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        playBtn.textContent = '\u25b6 Play';
+      }
+
+      playBtn.addEventListener('click', function () {
+        if (timer) { stopPlay(); render(); return; }
+        playBtn.textContent = '\u275a\u275a Pause';
+        (function tick() {
+          var more = stepOnce();
+          if (!more || points.length >= MAX_TESTS[strategy]) { stopPlay(); render(); return; }
+          timer = setTimeout(tick, 450);
+          render();
+        })();
+      });
+
+      LabUI.hover(leftCanvas, function (x, y) {
+        if (!leftFrame) return null;
+        var hit = null, bestD = 11;
+        points.forEach(function (p, i) {
+          var d = Math.hypot(leftFrame.xToPx(p.x) - x, leftFrame.yToPx(p.y) - y);
+          if (d < bestD) { bestD = d; hit = { p: p, i: i }; }
+        });
+        if (hit) return { text: 'Test ' + (hit.i + 1) + ': (' + toPhase(hit.p.x).toFixed(2) + ', ' + toVref(hit.p.y).toFixed(2) + ')  margin ' + Math.round(hit.p.score) + '%' };
+        if (!peekFog) return null;
+        var gx = (x - leftFrame.pad.left) / leftFrame.plotW, gy = 1 - (y - leftFrame.pad.top) / leftFrame.plotH;
+        if (gx < 0 || gx > 1 || gy < 0 || gy > 1) return null;
+        return { text: '(' + toPhase(gx).toFixed(2) + ', ' + toVref(gy).toFixed(2) + ')  true margin ' + Math.round(hiddenScore(gx, gy)) + '%' };
+      });
+
       function switchStrategy(nextStrat) {
+        stopPlay();
         strategy = nextStrat;
         points = [];
         render();
@@ -595,13 +677,16 @@
       btnBo.addEventListener('click', function () { switchStrategy('bo'); });
 
       stepBtn.addEventListener('click', function () {
+        stopPlay();
         if (stepOnce()) render();
       });
       runBtn.addEventListener('click', function () {
+        stopPlay();
         while (stepOnce()) {}
         render();
       });
       resetBtn.addEventListener('click', function () {
+        stopPlay();
         points = [];
         bestHistory[strategy] = null;
         render();

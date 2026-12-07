@@ -5,54 +5,58 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Lab 07 — Pulse, Cursors & TX FIR</title>
   <link rel="stylesheet" href="lab-common.css" />
+  <script src="lab-ui.js"></script>
 </head>
 <body>
   <div class="lab-root">
-    <div class="lab-row">
-      <label class="lab-label">Wire time constant
-        <input id="tau" type="range" min="0.2" max="2" step="0.05" value="0.5" class="lab-slider" style="width:120px" />
-        <span id="tau-out" class="lab-mono"></span>
-      </label>
-      <label class="lab-label">Sampling instant
-        <input id="ts" type="range" min="0.25" max="2" step="0.05" value="1" class="lab-slider" style="width:140px" />
-        <span id="ts-out" class="lab-mono"></span>
-      </label>
-    </div>
-    <div class="lab-row">
-      <label class="lab-label">Pre tap |C−1|
-        <input id="pre" type="range" min="0" max="0.2" step="0.002" value="0" class="lab-slider" style="width:100px" />
-      </label>
-      <label class="lab-label">Post tap |C+1|
-        <input id="post" type="range" min="0" max="0.45" step="0.002" value="0" class="lab-slider" style="width:140px" />
-      </label>
-      <span id="taps" class="lab-mono lab-muted"></span>
-    </div>
-    <div class="lab-row lab-divider-b">
-      <span class="lab-muted">UCIe up to 32 GT/s:</span>
-      <button type="button" class="lab-btn" data-pre="0" data-post="0">0 dB</button>
-      <button type="button" class="lab-btn" data-pre="0" data-post="0.112">−2.2 dB</button>
-      <span class="lab-muted" style="margin-left:8px">48/64 GT/s:</span>
-      <button type="button" class="lab-btn" data-pre="0" data-post="0">P0</button>
-      <button type="button" class="lab-btn" data-pre="0.05" data-post="0">P1</button>
-      <button type="button" class="lab-btn" data-pre="0" data-post="0.1">P2</button>
-      <button type="button" class="lab-btn" data-pre="0.05" data-post="0.1">P3</button>
-      <button type="button" class="lab-btn" data-pre="0" data-post="0.2">P4</button>
-      <button type="button" class="lab-btn" data-pre="0.05" data-post="0.2">P5</button>
+    <div class="lab-panel wide">
+      <div class="lab-field">
+        <div class="lab-field-head"><label for="tau">Wire time constant τ</label><span id="tau-out" class="lab-value"></span></div>
+        <input id="tau" type="range" min="0.2" max="2" step="0.05" value="0.5" data-default="0.5" class="lab-slider" />
+        <div class="lab-field-head"><label for="ts">Sampling instant t<sub>s</sub></label><span id="ts-out" class="lab-value"></span></div>
+        <input id="ts" type="range" min="0.25" max="2" step="0.05" value="1" data-default="1" class="lab-slider" />
+        <div class="lab-hint">You can also drag on the pulse plot to move the sampling instant.</div>
+      </div>
+      <div class="lab-field">
+        <div class="lab-field-head"><label for="pre">Pre tap |C−1|</label><span id="pre-out" class="lab-value"></span></div>
+        <input id="pre" type="range" min="0" max="0.2" step="0.002" value="0" data-default="0" class="lab-slider" />
+        <div class="lab-field-head"><label for="post">Post tap |C+1|</label><span id="post-out" class="lab-value"></span></div>
+        <input id="post" type="range" min="0" max="0.45" step="0.002" value="0" data-default="0" class="lab-slider" />
+      </div>
+      <div class="lab-field span">
+        <div class="lab-field-head"><span>UCIe TX settings</span><small>main tap C0 = 1 − |C−1| − |C+1|</small></div>
+        <div class="lab-row">
+          <span class="lab-hint">up to 32 GT/s</span>
+          <div class="lab-seg">
+            <button type="button" class="lab-btn" data-pre="0" data-post="0">0 dB</button>
+            <button type="button" class="lab-btn" data-pre="0" data-post="0.112">−2.2 dB</button>
+          </div>
+          <span class="lab-hint" style="margin-left:8px">48/64 GT/s</span>
+          <div class="lab-seg">
+            <button type="button" class="lab-btn" data-pre="0" data-post="0">P0</button>
+            <button type="button" class="lab-btn" data-pre="0.05" data-post="0">P1</button>
+            <button type="button" class="lab-btn" data-pre="0" data-post="0.1">P2</button>
+            <button type="button" class="lab-btn" data-pre="0.05" data-post="0.1">P3</button>
+            <button type="button" class="lab-btn" data-pre="0" data-post="0.2">P4</button>
+            <button type="button" class="lab-btn" data-pre="0.05" data-post="0.2">P5</button>
+          </div>
+        </div>
+      </div>
     </div>
 
+    <div id="stats" class="lab-stats" aria-live="polite"></div>
+
     <div class="lab-caption">Single-bit pulse response and its cursors</div>
-    <div class="lab-canvas-wrap" style="height:210px"><canvas id="pulse" class="lab-canvas"></canvas></div>
+    <div class="lab-canvas-wrap" style="height:220px"><canvas id="pulse" class="lab-canvas" style="cursor:ew-resize;touch-action:none"></canvas></div>
     <div class="lab-legend">
       <span class="lab-legend-item"><span class="lab-line-dashed"></span> Without TX filter</span>
       <span class="lab-legend-item"><span class="lab-line-solid"></span> With TX filter</span>
       <span class="lab-legend-item"><span class="lab-dot" style="background:var(--success)"></span> Main cursor</span>
       <span class="lab-legend-item"><span class="lab-dot" style="background:var(--error)"></span> Other cursors (interference)</span>
     </div>
-    <div id="sum" class="lab-mono" style="font-size:12px"></div>
-    <div id="verdict" class="lab-status"></div>
 
     <div class="lab-caption lab-divider-t">Worst-case pattern for a 1, sent through the same lane</div>
-    <div class="lab-canvas-wrap" style="height:150px"><canvas id="worst" class="lab-canvas"></canvas></div>
+    <div class="lab-canvas-wrap" style="height:160px"><canvas id="worst" class="lab-canvas"></canvas></div>
   </div>
 
   <script>
@@ -62,6 +66,7 @@
 
       var $ = function (id) { return document.getElementById(id); };
       var tau, ts, cPre, c0, cPost;
+      var pulseAxes = null, worstAxes = null, worstWave = null, worstBit = null;
 
       /* one bit, 1 UI wide, through a first-order RC wire */
       function rc(t) {
@@ -88,7 +93,7 @@
         canvas.height = Math.round(r.height * dpr);
         var ctx = canvas.getContext('2d');
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.font = '11px sans-serif';
+        ctx.font = LabUI.font(12);
         return { ctx: ctx, w: r.width, h: r.height };
       }
 
@@ -109,7 +114,7 @@
           ctx.strokeStyle = colour(v === 0 ? '--border' : '--card-border'); ctx.stroke();
           ctx.fillText(String(v), left - 5, y(v) + 4);
         });
-        return { x: x, y: y, bottom: c.h - bottom };
+        return { x: x, y: y, bottom: c.h - bottom, t: function (px) { return t0 + (px - left) / (c.w - left - right) * (t1 - t0); } };
       }
 
       function curve(ctx, a, f, t0, t1, stroke, dashed) {
@@ -130,6 +135,7 @@
       function drawPulse(list) {
         var c = setup($('pulse')); if (!c) return;
         var a = axes(c, -1, 6, -0.5, 1);
+        pulseAxes = a;
         curve(c.ctx, a, rc, -1, 6, colour('--muted-foreground'), true);
         curve(c.ctx, a, eq, -1, 6, colour('--primary'));
         list.forEach(function (p) {
@@ -164,6 +170,7 @@
           return v;
         }
         var a = axes(c, first, last, -1, 1);
+        worstAxes = a; worstWave = wave; worstBit = bit;
         curve(c.ctx, a, wave, first, last, colour('--primary'));
         c.ctx.textAlign = 'center';
         for (var n = first; n < last; n++) {
@@ -188,18 +195,29 @@
 
         $('tau-out').textContent = tau.toFixed(2) + ' UI';
         $('ts-out').textContent = ts.toFixed(2) + ' UI';
-        $('taps').textContent = 'C = [' + (-cPre).toFixed(3) + ', ' + c0.toFixed(3) + ', ' + (-cPost).toFixed(3) + ']' +
-          (cPre === 0 ? '  ·  ' + (20 * Math.log10(1 - 2 * cPost)).toFixed(1) + ' dB' : '');
+        $('pre-out').textContent = cPre.toFixed(3);
+        $('post-out').textContent = cPost.toFixed(3);
 
         var list = cursors();
         var main = 0, isi = 0;
         list.forEach(function (p) { if (p.k === 0) main = p.v; else isi += Math.abs(p.v); });
         var half = main - isi;
+        var tone = half > 0.05 ? 'good' : half > 0 ? 'warn' : 'bad';
 
-        $('sum').textContent = 'main a0 = ' + main.toFixed(3) + '   sum of |other cursors| = ' + isi.toFixed(3);
-        $('verdict').textContent = 'Half eye height a0 − Σ = ' + half.toFixed(3) + '  ·  PDA eye height = ' + (2 * half).toFixed(3) +
-          (half > 0 ? '  (open)' : '  (closed)');
-        $('verdict').style.color = colour(half > 0 ? '--success' : '--error');
+        document.querySelectorAll('button[data-post]').forEach(function (btn) {
+          var on = Math.abs(+btn.dataset.pre - cPre) < 1e-9 && Math.abs(+btn.dataset.post - cPost) < 1e-9;
+          btn.classList.toggle('active', on);
+          btn.setAttribute('aria-pressed', String(on));
+        });
+
+        LabUI.stats($('stats'), [
+          { label: 'Main tap C0', value: c0.toFixed(3),
+            sub: 'C\u22121 = ' + (-cPre).toFixed(3) + ', C+1 = ' + (-cPost).toFixed(3) + (cPre === 0 ? ' (' + (20 * Math.log10(1 - 2 * cPost)).toFixed(1) + ' dB)' : '') },
+          { label: 'Main cursor a0', value: main.toFixed(3), sub: 'pulse at the sampling instant' },
+          { label: 'Sum of |other cursors|', value: isi.toFixed(3), sub: 'worst-case interference' },
+          { label: 'Half eye a0 \u2212 \u03a3', value: half.toFixed(3), sub: 'worst-case 1 lands here', tone: tone },
+          { label: 'PDA eye height', value: (2 * half).toFixed(3), sub: half > 0 ? 'eye open' : 'eye closed', tone: tone },
+        ]);
 
         drawPulse(list);
         drawWorst(list, half);
@@ -219,6 +237,34 @@
           render();
         }
       });
+      /* drag on the pulse plot to move the sampling instant */
+      var pulseCanvas = $('pulse'), dragging = false;
+      function dragTo(e) {
+        if (!pulseAxes) return;
+        var r = pulseCanvas.getBoundingClientRect();
+        var t = Math.round(pulseAxes.t(e.clientX - r.left) / 0.05) * 0.05;
+        LabUI.set($('ts'), Math.max(0.25, Math.min(2, t)).toFixed(2));
+      }
+      pulseCanvas.addEventListener('pointerdown', function (e) { dragging = true; pulseCanvas.setPointerCapture(e.pointerId); dragTo(e); });
+      pulseCanvas.addEventListener('pointermove', function (e) { if (dragging) dragTo(e); });
+      pulseCanvas.addEventListener('pointerup', function () { dragging = false; });
+      pulseCanvas.addEventListener('pointercancel', function () { dragging = false; });
+
+      LabUI.hover(pulseCanvas, function (x) {
+        if (!pulseAxes) return null;
+        var t = pulseAxes.t(x);
+        if (t < -1 || t > 6) return null;
+        return { x: x, text: 't = ' + t.toFixed(2) + ' UI  filtered ' + eq(t).toFixed(3) + '  bare ' + rc(t).toFixed(3) };
+      });
+      LabUI.hover($('worst'), function (x) {
+        if (!worstAxes) return null;
+        var t = worstAxes.t(x);
+        if (t < -6 || t > 3) return null;
+        var n = Math.floor(t);
+        var who = n === 0 ? 'target bit' : n < 0 ? (-n) + ' bit' + (n === -1 ? '' : 's') + ' earlier' : n + ' bit' + (n === 1 ? '' : 's') + ' later';
+        return { x: x, text: who + ' (sent ' + (worstBit(n) > 0 ? 1 : 0) + ')  v = ' + worstWave(t).toFixed(3) };
+      });
+
       addEventListener('resize', render);
       if (typeof ResizeObserver !== 'undefined') new ResizeObserver(render).observe($('pulse').parentElement);
       render();
