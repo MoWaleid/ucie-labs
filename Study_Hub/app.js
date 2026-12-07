@@ -77,7 +77,7 @@ function Glossary() {
     return DATA.glossary.filter(g => !q || g.term.toLowerCase().includes(q) || g.meaning.toLowerCase().includes(q));
   });
   return html`<div>
-    <header><h1>Glossary</h1><p class="lede">The terms behind the six labs, in plain words.</p></header>
+    <header><h1>Glossary</h1><p class="lede">The terms behind the labs, in plain words.</p></header>
     <div class="search-row">
       <input class="mk-input" type="search" aria-label="Search terms" placeholder="Search a term, e.g. ISI, Vref, skew"
              .value=${query} @input=${e => query.set(e.target.value)}>

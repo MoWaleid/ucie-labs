@@ -196,6 +196,7 @@ window.STUDY_HUB_DATA = {
         "Over-equalising shrinks the eye back down: holding repeated bits back too far parks 1-1-1 and 0-0-0 too close to Vref, making consecutive runs fragile."
       ],
       "tryThis": [
+        "The slider is the post-cursor tap size |C+1| of a 2-tap TX filter. Press 'UCIe −2.2 dB' to see how mild the spec's setting how mild the spec's setting is on this lab's heavily blurring wire.",
         "At 0% (Off), check Bit 3 (lonely 1 = 0.45, red) on the left and the completely closed eye on the right.",
         "Slide TX Equalisation up toward ~35% and watch the dashed TX signal step down on repeated bits while the eye opens wide.",
         "Push past 42% up to 46–48% and watch Bit 7 (the 3rd consecutive 1) sag back toward 0.5 as the eye narrows."
@@ -263,6 +264,55 @@ window.STUDY_HUB_DATA = {
       "tags": [
         "Clocking",
         "Multi-lane"
+      ]
+    },
+    {
+      "id": "07-pulse-cursors-fir",
+      "num": "07",
+      "title": "Pulse Response, Cursors, Worst-Case Eye & TX FIR",
+      "shortTitle": "Pulse, Cursors & TX FIR",
+      "oneLiner": "The response of a linear lane to one single bit, sampled every unit interval, gives the cursors that fix the worst-case eye and the bit pattern that causes it.",
+      "mentalModel": [
+        "The single-bit pulse response y(t) is what arrives when one bit is sent. In a linear, time-invariant lane the whole received waveform is the sum of shifted copies of it, each multiplied by +1 or −1.",
+        "Sampling y(t) at the read instant and every 1 UI around it gives the cursors: the main cursor a0, pre-cursors from later bits and post-cursors left over from earlier bits.",
+        "Peak distortion analysis (PDA) assumes every other bit pushes the wrong way, so the worst-case eye height is 2 × (a0 − sum of |all other cursors|). The eye is open only if this is positive.",
+        "The pattern that causes it is the cursor signs inverted and read in reverse time order, with the target bit kept at +1.",
+        "A TX FIR filter adds scaled copies of the pulse 1 UI before and after the main one. Negative taps cancel cursors, but |C−1| + C0 + |C+1| = 1, so every tap also takes strength away from the main cursor."
+      ],
+      "tryThis": [
+        "At wire time constant 0.50 UI and sampling at 1.00 UI, half the eye height reads 0.729. Move the sampling instant to 1.50 UI and watch a pre-cursor appear.",
+        "Set the time constant to 1.50 UI: the eye is closed. Raise |C+1| until it opens, then keep going until the first post-cursor turns negative.",
+        "Compare the presets P0 to P5. This simple wire has a pre-cursor only when sampled late, so the C−1 tap looks weak elsewhere."
+      ],
+      "labPath": "labs/07-pulse-cursors-fir.html",
+      "labHeight": 640,
+      "labForceLight": false,
+      "vocab": [
+        {
+          "term": "Single-bit pulse response",
+          "meaning": "The received waveform when exactly one bit is sent through the linear part of the lane."
+        },
+        {
+          "term": "Cursors",
+          "meaning": "Samples of the pulse response spaced 1 UI apart: pre-cursors, the main cursor and post-cursors."
+        },
+        {
+          "term": "Peak Distortion Analysis (PDA)",
+          "meaning": "Worst-case eye height from the cursors alone, without simulating every bit pattern."
+        },
+        {
+          "term": "TX FIR (feed-forward equaliser)",
+          "meaning": "Transmitter filter that sums the current bit and its neighbours with tap weights C−1, C0 and C+1."
+        }
+      ],
+      "selfCheck": {
+        "q": "Why can adding more post-cursor de-emphasis shrink the worst-case eye again?",
+        "a": "It lowers C0, which lowers the main cursor, and once the first post-cursor is cancelled any extra tap weight makes it negative, which adds to the sum of |cursors| again."
+      },
+      "tags": [
+        "Pulse response",
+        "PDA",
+        "TX FIR"
       ]
     }
   ],
@@ -356,6 +406,56 @@ window.STUDY_HUB_DATA = {
       "term": "Skew & Per-Lane Deskew",
       "meaning": "Arrival-time mismatch across wires (skew) and per-wire delay trimming (deskew) to realign them.",
       "conceptId": "06-clock-skew-deskew"
+    },
+    {
+      "term": "Single-bit pulse response",
+      "meaning": "Received waveform for one transmitted bit; shifted, signed copies of it add up to any bit stream.",
+      "conceptId": "07-pulse-cursors-fir"
+    },
+    {
+      "term": "Cursors (pre / main / post)",
+      "meaning": "Pulse-response samples 1 UI apart around the read instant.",
+      "conceptId": "07-pulse-cursors-fir"
+    },
+    {
+      "term": "Peak Distortion Analysis (PDA)",
+      "meaning": "Worst-case eye height 2 × (a0 − sum of |other cursors|).",
+      "conceptId": "07-pulse-cursors-fir"
+    },
+    {
+      "term": "Worst-case bit pattern",
+      "meaning": "Inverted cursor signs in reverse time order, with the target bit at +1.",
+      "conceptId": "07-pulse-cursors-fir"
+    },
+    {
+      "term": "TX FIR / tap weights",
+      "meaning": "Transmitter filter with taps C−1, C0, C+1 whose magnitudes add to 1.",
+      "conceptId": "07-pulse-cursors-fir"
+    },
+    {
+      "term": "De-emphasis (dB)",
+      "meaning": "For two taps, 20·log10(1 − 2|C+1|): repeated-bit swing relative to transition swing.",
+      "conceptId": "05-equalisation"
+    },
+    {
+      "term": "Nyquist frequency",
+      "meaning": "Half the data rate: the frequency of the alternating 1010 pattern.",
+      "conceptId": "07-pulse-cursors-fir"
+    },
+    {
+      "term": "Nyquist rate",
+      "meaning": "Minimum sampling rate for a band-limited signal: twice its highest frequency.",
+      "conceptId": "07-pulse-cursors-fir"
+    },
+    {
+      "term": "TX swing & RX termination",
+      "meaning": "Driver resistance and receiver termination form a divider that sets the launched amplitude.",
+      "conceptId": "07-pulse-cursors-fir"
+    },
+    {
+      "term": "LFSR training pattern",
+      "meaning": "Shift-register pseudo-random sequence with a per-lane seed, used to test lanes during training (UCIe §4.4).",
+      "conceptId": null
     }
   ]
 };

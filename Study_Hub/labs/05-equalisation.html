@@ -12,11 +12,14 @@
     <div class="lab-row-between lab-divider-b">
       <label class="lab-label" style="flex:1;flex-wrap:wrap">
         <span class="lab-caption">TX Equalisation (hold back repeats)</span>
-        <input id="eq-slider" type="range" min="0" max="48" step="1" value="0" class="lab-slider" style="width:160px" />
+        <input id="eq-slider" type="range" min="0" max="48" step="0.1" value="0" class="lab-slider" style="width:160px" />
         <span id="eq-label" class="lab-mono" style="color:var(--foreground);font-weight:600">0% (Off)</span>
       </label>
+      <button id="ucie-btn" type="button" class="lab-btn">UCIe −2.2 dB</button>
       <button id="reset-btn" type="button" class="lab-btn">Reset to 0%</button>
     </div>
+
+    <div id="tap-text" class="lab-mono lab-muted" style="font-size:12px"></div>
 
     <!-- Row 2: Two side-by-side canvases -->
     <div class="lab-grid-2">
@@ -497,18 +500,26 @@
         var alpha = eqPct / 100;
         var colors = getThemeColors();
         eqLabel.textContent = getEqTag(eqPct);
+        document.getElementById('tap-text').textContent = '2-tap filter: C0 = ' + (1 - alpha).toFixed(3) + ', C+1 = ' + (-alpha).toFixed(3) +
+          '  \u00b7  de-emphasis ' + (20 * Math.log10(1 - 2 * alpha)).toFixed(1) + ' dB  \u00b7  best value depends on the wire';
         drawWave(alpha, colors);
         drawEye(alpha, colors);
       }
 
       eqSlider.addEventListener('input', function () {
-        eqPct = parseInt(eqSlider.value, 10);
+        eqPct = parseFloat(eqSlider.value);
         render();
       });
 
       resetBtn.addEventListener('click', function () {
         eqPct = 0;
         eqSlider.value = '0';
+        render();
+      });
+
+      document.getElementById('ucie-btn').addEventListener('click', function () {
+        eqPct = 11.2;
+        eqSlider.value = '11.2';
         render();
       });
 
