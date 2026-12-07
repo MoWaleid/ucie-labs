@@ -196,7 +196,7 @@ window.STUDY_HUB_DATA = {
         "Over-equalising shrinks the eye back down: holding repeated bits back too far parks 1-1-1 and 0-0-0 too close to Vref, making consecutive runs fragile."
       ],
       "tryThis": [
-        "The slider is the post-cursor tap size |C+1| of a 2-tap TX filter. Press 'UCIe −2.2 dB' to see how mild the spec's setting how mild the spec's setting is on this lab's heavily blurring wire.",
+        "The slider is the post-cursor tap size |C+1| of a 2-tap TX filter. Press 'UCIe −2.2 dB' to see how mild the spec's setting is on this lab's heavily blurring wire.",
         "At 0% (Off), check Bit 3 (lonely 1 = 0.45, red) on the left and the completely closed eye on the right.",
         "Slide TX Equalisation up toward ~35% and watch the dashed TX signal step down on repeated bits while the eye opens wide.",
         "Push past 42% up to 46–48% and watch Bit 7 (the 3rd consecutive 1) sag back toward 0.5 as the eye narrows."
